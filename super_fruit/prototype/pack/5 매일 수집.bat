@@ -21,6 +21,18 @@ echo.
 echo  About 2-3 hours. Safe to stop - run again to continue.
 echo  Add the word  auto  after the file name to run without waiting for a key.
 echo.
+rem one collection at a time (12/1): the 11/29 Sunday run took 27 hours and the Monday run started on top of it,
+rem   so two runs wrote the same files for 6.5 hours. collect-lock.mjs waits (up to 12 hours) for another collection window.
+rem   A weekly run in this same window already holds it (exit 10) - then this file does not release it.
+set "D_LOCK="
+node collect-lock.mjs take daily
+if errorlevel 10 (
+  set "D_LOCK="
+) else if errorlevel 1 (
+  goto busy
+) else (
+  set "D_LOCK=1"
+)
 echo  [%time%] 1/6 related lists for item names
 node --max-old-space-size=8192 build-related.mjs --max-age 12
 if errorlevel 1 goto fail
@@ -76,6 +88,7 @@ node --max-old-space-size=8192 pack-z.mjs
 if errorlevel 1 goto fail
 node --max-old-space-size=8192 fetch-stale.mjs --stat
 echo.
+if defined D_LOCK node collect-lock.mjs release
 echo  [%time%] Done. The page on this PC shows today's values.
 echo   The claude.ai page is updated when Claude publishes it again.
 echo.
@@ -83,8 +96,15 @@ if /i "%~1"=="auto" exit /b 0
 pause
 exit /b
 :fail
+if defined D_LOCK node collect-lock.mjs release
 echo.
 echo  [X] Stopped with an error. Send the text above.
+if /i "%~1"=="auto" exit /b 1
+pause
+exit /b
+:busy
+echo.
+echo  [X] Another keyword collection was still running after 12 hours. Stopped without collecting.
 if /i "%~1"=="auto" exit /b 1
 pause
 exit /b

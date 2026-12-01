@@ -18,7 +18,7 @@
  *   1 품목 이름(sections.json terms) — 짧은 말이라 한 번에 많은 키워드가 판정된다
  *   2 섹션 키워드, 검색 많은 것부터
  *   3 섹션 밖 사전 키워드(검색 300 이상), 검색 많은 것부터
- *   4 사전에 있는 태그 중 키워드인 것의 제한 여부(50개씩)
+ *   4 사전에 있는 태그 중 키워드인 것의 제한 여부(50개씩) — 1 앞에서 한 번(지난 회차 것), 3 뒤에서 한 번(새로 모인 것)
  *   이미 판정된 것은 묻지 않는다. 물은 지 --max-age 일이 지난 것은 다시 묻는다(새로 생긴 사전 태그).
  *
  * 쓰는 것
@@ -157,6 +157,28 @@ try {
       const s1 = j.some(x => norm(x.text) === k) ? "in" : "out"; if (s0 === s1) same++; else diff.push(`${k} 앞부분판정 ${s0} · 직접 ${s1}`); }
     console.log(`  검증: 앞부분으로 판정한 ${pick.length}개 중 직접 물어도 같은 것 ${same}개`); diff.forEach(d => console.log("    다름 " + d));
   }
+  /* 제한 태그: 사전 태그 가운데 키워드(섹션 · 300↑)인 것 + 사전에 없는 섹션 키워드 중 검색 1,000 이상
+     (샤인머스캣처럼 제한 태그라 사전 목록에 안 나오는 것 — 화면에 "제한 태그" 로 이유를 적는다)
+     11/27 첫 전체 받기에서 맨 끝에 두었더니 호출 한도를 앞 단계가 다 써서 한 번도 못 돌았다 →
+     맨 앞(지난 회차까지 모인 사전 태그)과 맨 끝(이번에 새로 모인 것, 남은 한도로) 두 번 돈다. 50개에 한 번이라 몇십 번이면 끝난다. */
+  let rsN = 0, rsLeft = 0;
+  async function restricted() {
+    const want = [], wantSet = new Set();
+    const add = t => { if (!wantSet.has(t) && !(t in C.rs && !old(C.rs[t].at))) { wantSet.add(t); want.push(t); } };
+    for (const [k] of secRows.concat(dictRows)) { const t = HAS.get(k); if (t) add(t); }
+    for (const [k, v] of secRows) if (v >= 1000 && ok(k) && !HAS.has(k) && state(k) === "out") add(k);
+    let n = 0;
+    for (let i = 0; i < want.length && calls < MAX_CALLS; i += 50) {
+      const part = want.slice(i, i + 50), j = await get(`/v2/tags/restricted-tags?tags=${encodeURIComponent(part.join(","))}`);
+      n += part.length;
+      if (!Array.isArray(j)) continue;
+      const back = new Map(j.map(x => [norm(x.tag), !!x.restricted]));
+      for (const t of part) if (back.has(norm(t))) C.rs[t] = { at: today, x: back.get(norm(t)) };
+    }
+    rsN += Math.min(n, want.length); rsLeft = Math.max(0, want.length - n);
+    save();
+  }
+  await restricted();
   const stages = [["품목 이름", terms.map(k => [k, 0])], ["섹션 키워드", secRows], ["섹션 밖 사전(검색 300 이상)", dictRows]];
   let n0 = 0;
   for (const [label, rows] of stages) {
@@ -170,21 +192,9 @@ try {
     console.log(`  ${label}: ${asked.toLocaleString()}번 물음`);
     save();
   }
-  /* 제한 태그: 사전 태그 가운데 키워드(섹션 · 300↑)인 것 + 사전에 없는 섹션 키워드 중 검색 1,000 이상
-     (샤인머스캣처럼 제한 태그라 사전 목록에 안 나오는 것 — 화면에 "제한 태그" 로 이유를 적는다) */
-  const want = [], wantSet = new Set();
-  const add = t => { if (!wantSet.has(t) && !(t in C.rs && !old(C.rs[t].at))) { wantSet.add(t); want.push(t); } };
-  for (const [k] of secRows.concat(dictRows)) { const t = HAS.get(k); if (t) add(t); }
-  for (const [k, v] of secRows) if (v >= 1000 && ok(k) && !HAS.has(k) && state(k) === "out") add(k);
-  let rsN = 0;
-  for (let i = 0; i < want.length && calls < MAX_CALLS; i += 50) {
-    const part = want.slice(i, i + 50), j = await get(`/v2/tags/restricted-tags?tags=${encodeURIComponent(part.join(","))}`);
-    if (!Array.isArray(j)) continue;
-    const back = new Map(j.map(x => [norm(x.tag), !!x.restricted]));
-    for (const t of part) if (back.has(norm(t))) C.rs[t] = { at: today, x: back.get(norm(t)) };
-    rsN += part.length;
-  }
-  console.log(`  제한 태그: ${rsN.toLocaleString()}개 확인 (남은 것 ${Math.max(0, want.length - rsN).toLocaleString()})`);
+  await restricted();
+  const rxN = Object.values(C.rs).filter(x => x.x).length;
+  console.log(`  제한 태그: ${rsN.toLocaleString()}개 확인 · 제한 ${rxN.toLocaleString()}개 (남은 것 ${rsLeft.toLocaleString()} — 한도가 남으면 다음 회차 맨 앞에서)`);
 } catch (e) {
   if (e !== STOP) console.log("  [!] " + e.message);
 }

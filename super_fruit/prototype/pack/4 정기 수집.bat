@@ -17,6 +17,18 @@ echo  Shopping click index and buyers use the API HUB quota:
 echo  run "2" and 25-buyers.bat once a month for those.
 echo  Add the word  auto  after the file name to run without waiting for a key.
 echo.
+rem one collection at a time (12/1): the 11/29 Sunday run took 27 hours and the Monday run started on top of it,
+rem   so two runs wrote the same files for 6.5 hours. collect-lock.mjs waits (up to 12 hours) for another collection window.
+rem   A weekly run in this same window already holds it (exit 10) - then this file does not release it.
+set "W_LOCK="
+node collect-lock.mjs take weekly
+if errorlevel 10 (
+  set "W_LOCK="
+) else if errorlevel 1 (
+  goto busy
+) else (
+  set "W_LOCK=1"
+)
 echo  [%time%] 1/4 bids and estimated ad results
 node --max-old-space-size=8192 refresh-naver.mjs --steps bids,perf --list ..\naver-out\screen-keywords.txt
 if errorlevel 1 goto fail
@@ -49,14 +61,22 @@ if errorlevel 1 goto fail
 node --max-old-space-size=8192 pack-z.mjs
 if errorlevel 1 goto fail
 echo.
+if defined W_LOCK node collect-lock.mjs release
 echo  [%time%] Weekly collection done.
 echo.
 if /i "%~1"=="auto" exit /b 0
 pause
 exit /b
 :fail
+if defined W_LOCK node collect-lock.mjs release
 echo.
 echo  [X] Stopped with an error. Send the text above.
+if /i "%~1"=="auto" exit /b 1
+pause
+exit /b
+:busy
+echo.
+echo  [X] Another keyword collection was still running after 12 hours. Stopped without collecting.
 if /i "%~1"=="auto" exit /b 1
 pause
 exit /b
