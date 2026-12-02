@@ -3703,6 +3703,7 @@ function renderTrend(){
       +'<td class="num">'+fmt(x.n)+'</td><td class="num"><b>'+fmt(x.tot)+'</b></td><td class="num">'+trPct(s.mom)+'</td><td class="num">'+trPct(s.yoy)+'</td>'
       +'<td class="num">'+trSeason(s)+'</td><td><span class="pill '+TR_CLS[s.ph]+'">'+trPhase(s)+'</span></td><td style="text-align:center">'+trSpark(x.s)+'</td></tr>'; });
   h+='</tbody></table></div></div>'+(list.length>60?'<p class="note" style="margin:8px 0 0">위 60개만 보인다 (전체 '+list.length+'개).</p>':'')+'</div>';
+  h+=wsCard();
   /* 키워드 */
   var rows=[]; for(var i in D.kw){ i=+i; if(S_tot[i]<TRF.min) continue; if(TRF.buy && !(S_ir[i]>=RULE.buyNone)) continue;
     if(TRF.grp){ var c=catRow(i); if(String(c[0]).split(" > ").pop()!==TRF.grp) continue; } rows.push(i); }
@@ -3729,6 +3730,146 @@ function renderTrend(){
   box.querySelectorAll("[data-b]").forEach(function(b){ b.onclick=function(){ TRF.buy=!TRF.buy; renderTrend(); }; });
   box.querySelectorAll("tr[data-kw]").forEach(function(tr){ tr.onclick=function(){ pickKw(+tr.dataset.kw); }; });
   box.querySelectorAll("tr[data-item]").forEach(function(tr){ tr.onclick=function(){ setExact(tr.dataset.item); setTab("gold"); exactFind(); window.scrollTo({top:0,behavior:"smooth"}); }; });
+  var wc=document.getElementById("wsCard"); if(wc) wsBind(wc);
+}
+
+/* ── 검색 철 vs 도매 철 (2026-12-03 보갬 "공개 화면에 반영하고 매일 수집도 붙여줘 / 가락시장말고 다른 지역도") ──
+   aT 전국 공영도매시장 정산정보(공공데이터포털)를 시장마다 날짜별로 받아 두고(fetch-wholesale.mjs, 다 찬 시장은 7일에 한 번),
+   2023-11-27 부터 하루도 빠짐없이 받은 시장만 합쳐 품목 · 품종마다 해의 주(1~52주)별 반입 kg 곡선을 만든다(build-wholesale.mjs → data-wholesale.js).
+   같은 이름 키워드의 3년 검색을 같은 셈으로 접어 나란히 본다.
+   셈 (두 곡선 같음): 해마다 그해 최고로 나눔 → 해의 주별 평균 → 앞뒤 1주 이동평균 → 최고 = 100.
+     26주 미만만 있는 해(자료 첫해 · 끝 해 조각)는 뺀다.
+     정점 = 가장 높은 주 · 한창 = 정점 양옆으로 50% 이상 이어지는 주 · 시작~끝 = 25% 이상 · 연중 정도 = 최저 ÷ 최고.
+   품목 전체(사과 · 망고 …)는 수입도 들어 있다. kg값 = 정산 총액 ÷ 물량(kg).
+   느려지지 않게: data-wholesale.js(약 80KB)는 트렌드 탭을 처음 열 때 한 번만 불러온다 — 첫 화면 · 다른 탭은 기다리지 않는다.
+     곡선(16진수 글자)과 키워드 짝 셈(wsBuild)은 처음 한 번만 하고 둔다. 칩을 누르면 이 카드만 다시 그린다. 표는 60줄까지. */
+var WSD=window.WHOLESALE||null, WSF={ kind:"", sort:"vol" }, WSX=null, WSLOAD=0;   /* WSLOAD 0 아직 · 1 부르는 중 · 3 못 불러옴 */
+function wsLoad(){
+  if(WSD || WSLOAD===1) return; WSLOAD=1;
+  var sc=document.createElement("script"); sc.src="data-wholesale.js"; sc.charset="utf-8";
+  sc.onload=function(){ WSD=window.WHOLESALE||null; WSLOAD=WSD?0:3; WSX=null; wsRedraw(); };
+  sc.onerror=function(){ WSLOAD=3; wsRedraw(); };
+  document.head.appendChild(sc);
+}
+function wsRedraw(){
+  var el=document.getElementById("wsCard"); if(!el) return;
+  var t=document.createElement("div"); t.innerHTML=wsCard(); var n=t.firstElementChild; if(!n) return;
+  el.parentNode.replaceChild(n, el); wsBind(n);
+}
+function wsBind(root){
+  root.querySelectorAll("[data-wx]").forEach(function(b){ b.onclick=function(){ WSF.kind=b.dataset.wx; wsRedraw(); }; });
+  root.querySelectorAll("[data-wsort]").forEach(function(b){ b.onclick=function(){ WSF.sort=b.dataset.wsort; wsRedraw(); }; });
+  root.querySelectorAll("[data-wsre]").forEach(function(b){ b.onclick=function(){ WSLOAD=0; wsLoad(); wsRedraw(); }; });
+  root.querySelectorAll("tr[data-kw]").forEach(function(tr){ tr.onclick=function(){ pickKw(+tr.dataset.kw); }; });
+}
+function wsHex(s){ if(typeof s!=="string") return s; var a=[]; for(var j=0;j+1<s.length;j+=2) a.push(parseInt(s.substr(j,2),16)); return a; }
+function wsWoy(d){ return Math.min(51, Math.floor((d-Date.UTC(d.getUTCFullYear(),0,1))/864e5/7)); }
+function wsLab(w){ var d=new Date(Date.UTC(2025,0,1)+w*7*864e5); return (d.getUTCMonth()+1)+"월 "+Math.ceil(d.getUTCDate()/7)+"주"; }
+/* 3년 주간 검색 → 해의 주 곡선 (build-wholesale.mjs 의 도매 곡선과 같은 셈) */
+function wsFold(v){
+  var P=TW.periods||[], n=Math.min(v?v.length:0, P.length); if(n<60) return null;
+  var D=[], yMax={}, yCnt={}, i, y;
+  for(i=0;i<n;i++){ D[i]=new Date(P[i]+"T00:00:00Z"); y=D[i].getUTCFullYear(); yCnt[y]=(yCnt[y]||0)+1; if(!(yMax[y]>=v[i])) yMax[y]=v[i]; }
+  var s=new Array(52).fill(0), c=new Array(52).fill(0);
+  for(i=0;i<n;i++){ y=D[i].getUTCFullYear(); if(yCnt[y]<26 || !(yMax[y]>0)) continue; var w=wsWoy(D[i]); s[w]+=v[i]/yMax[y]; c[w]++; }
+  var a=s.map(function(x,w){ return c[w]?x/c[w]:0; }), sm=a.map(function(_,w){ return (a[(w+51)%52]+a[w]+a[(w+1)%52])/3; });
+  var mx=Math.max.apply(null,sm); return mx>0 ? sm.map(function(x){ return Math.round(x/mx*100); }) : null;
+}
+function wsSum(c){
+  var mx=Math.max.apply(null,c), pk=c.indexOf(mx), mn=Math.min.apply(null,c);
+  var grow=function(t){ var L=pk, R=pk; while(c[(L+51)%52]>=t*mx && pk-L<51) L--; while(c[(R+1)%52]>=t*mx && R-pk<51) R++; return [(L+52)%52, R%52]; };
+  var b50=grow(0.5), b25=grow(0.25);
+  return { pk:pk, s50:b50[0], e50:b50[1], s25:b25[0], e25:b25[1], flat: mx>0 ? mn/mx : 1 };
+}
+function wsDiff(a,b){ return ((a-b+78)%52)-26; }   /* a 가 b 보다 몇 주 뒤인가 (−26~25) */
+var WS_K=[["","전체"],["same","같이 간다"],["sfirst","검색이 먼저"],["wfirst","물량이 먼저"],["apart","따로 논다"],["wonly","물량만 철"],["sonly","검색만 철"],["flat","둘 다 연중"]];
+function wsBuild(){
+  if(WSX) return WSX;
+  var by={}, out=[];
+  (WSD&&WSD.e||[]).forEach(function(e){
+    e.c=wsHex(e.c);
+    var i=BYKW[e.kw]; if(i==null || !e.c || e.c.length!==52) return;
+    var sc=wsFold(trendOf(e.kw)); if(!sc) return;
+    var S=wsSum(sc), W=wsSum(e.c), d=wsDiff(W.pk,S.pk), kind;
+    /* 연중 = 최저가 최고의 35% 이상. 정점 차이 4~16주 = 먼저/나중, 17주 넘게 = 철이 따로 논다 */
+    if(S.flat>=0.35 && W.flat>=0.35) kind="flat";
+    else if(S.flat>=0.35) kind="wonly";
+    else if(W.flat>=0.35) kind="sonly";
+    else if(Math.abs(d)>=17) kind="apart";
+    else if(d>=4) kind="sfirst"; else if(d<=-4) kind="wfirst"; else kind="same";
+    var both = kind==="same" || kind==="sfirst" || kind==="wfirst";
+    var tail = both ? wsDiff(S.e25,W.e25) : 0, lead = both ? wsDiff(W.s25,S.s25) : 0;
+    var x={ e:e, i:i, sc:sc, S:S, W:W, d:d, kind:kind, tail: tail>=3&&tail<=16 ? tail : 0, lead: lead>=3&&lead<=16 ? lead : 0, also:[] };
+    /* 같은 도매 이름에 키워드가 여럿이면(설향 · 설향딸기) 검색이 많은 쪽 하나만 줄로 두고 나머지는 이름만 */
+    var k=e.w, o=by[k];
+    if(!o){ by[k]=x; out.push(x); }
+    else if(S_tot[i]>S_tot[o.i]){ x.also=o.also.concat([o.e.kw]); out[out.indexOf(o)]=x; by[k]=x; }
+    else o.also.push(e.kw);
+  });
+  return (WSX=out);
+}
+/* 작은 1년 곡선: 칠한 면 = 도매 반입 kg, 선 = 검색, 세로 금 = 자료 마지막 주 */
+function wsSpark(sc, wc, now){
+  var W=156, H=36, X=function(j){ return (j/51*W).toFixed(1); }, Y=function(x){ return (H-2-x/100*(H-5)).toFixed(1); };
+  var line=function(a){ return a.map(function(x,j){ return (j?"L":"M")+X(j)+" "+Y(x); }).join(""); };
+  return '<svg class="spk" viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" style="width:'+W+'px;height:'+H+'px;max-width:none" role="img" aria-label="1월부터 12월까지 검색 곡선과 도매 반입 곡선">'
+    +'<path d="'+line(wc)+'L'+W+' '+(H-2)+'L0 '+(H-2)+'Z" fill="var(--warn)" opacity=".22"/>'
+    +'<path d="'+line(wc)+'" fill="none" stroke="var(--warn)" stroke-width="1.2" stroke-dasharray="3 2"/>'
+    +'<path d="'+line(sc)+'" fill="none" stroke="var(--brand)" stroke-width="1.9"/>'
+    +'<line x1="'+X(now)+'" y1="0" x2="'+X(now)+'" y2="'+H+'" stroke="var(--line-strong)" stroke-width="1"/></svg>';
+}
+function wsBand(s,e,pk){ return wsLab(s)+' ~ '+wsLab(e)+'<div class="sub">정점 '+wsLab(pk)+'</div>'; }
+function wsCard(){
+  if(!WSD || !WSD.e){
+    if(WSLOAD!==3) wsLoad();
+    return '<div class="card" id="wsCard"><h3>검색 철 vs 도매 철</h3><p class="note">'
+      +(WSLOAD===3 ? '전국 공영도매시장 자료(data-wholesale.js)를 못 불러왔다. <button type="button" class="chip" data-wsre="1">다시 불러오기</button>' : '전국 공영도매시장 반입 자료를 불러오는 중…')+'</p></div>';
+  }
+  var all=wsBuild(), M=WSD.meta, now=wsWoy(new Date(M.lastWeek+"T00:00:00Z"));
+  var many=M.markets>1, where= many ? '전국 공영도매시장 '+M.markets+'곳' : ((M.names&&M.names[0])||'도매시장');
+  /* 품목 타이밍과 같은 기준: 구매의도가 "살 사람 없음" 으로 나온 키워드는 뺀다 (멜론 = 음악 앱, 당근 = 중고 거래 앱이 검색 대부분) */
+  var rows=all.filter(function(x){ if(TRF.grp){ var c=catRow(x.i); if(String(c[0]).split(" > ").pop()!==TRF.grp) return false; }
+    if(S_ir[x.i]>=0 && S_ir[x.i]<RULE.buyNone) return false; return S_tot[x.i]>=100; });
+  var cnt={}; rows.forEach(function(x){ cnt[x.kind]=(cnt[x.kind]||0)+1; });
+  var list=rows.filter(function(x){ return !WSF.kind || x.kind===WSF.kind; });
+  /* 검색 순은 "구매로 이어지는 검색" (검색수 × 구매의도, 모르면 검색수) — 시장 지도의 수요와 같은 셈 */
+  var eff=function(x){ var r=S_ir[x.i]; return r>=0 ? S_tot[x.i]*r : S_tot[x.i]; };
+  var key={ vol:eff, ton:function(x){ return x.e.y; }, gap:function(x){ return Math.abs(x.d)*1000+Math.max(x.tail,0); } }[WSF.sort]||eff;
+  list.sort(function(a,b){ return key(b)-key(a); });
+  var chip=function(on,attr,label){ return '<button type="button" class="chip'+(on?' on':'')+'" '+attr+'>'+label+'</button>'; };
+  var KL={ same:["같이 간다","good"], sfirst:["검색이 먼저","warn"], wfirst:["물량이 먼저","warn"], apart:["따로 논다","warn"], wonly:["물량만 철","warn"], sonly:["검색만 철","warn"], flat:["둘 다 연중","skip"] };
+  var phase=function(c){ var a=c[now], b=c[(now+4)%52];
+    return a<10 ? ['철 아님','skip'] : a>=50 ? (b<a*0.8 ? ['한창 · 내리막','good'] : ['한창','good']) : (b>a ? ['들어오는 중','warn'] : ['끝물','skip']); };
+  var pct=function(a,b){ return a>0 && b>0 ? pctArrow((a/b-1)*100) : '<span class="dim">작년 없음</span>'; };
+  var ton=function(kg){ return kg>=1e6 ? fmt(Math.round(kg/1000))+"톤" : kg>=1000 ? (kg/1000).toFixed(kg>=1e4?0:1)+"톤" : fmt(Math.round(kg))+"kg"; };
+  var h='<div class="card" id="wsCard"><h3>검색 철 vs 도매 철 · <span title="'+esc((M.names||[]).join(" · "))+'">'+esc(where)+'</span></h3>'
+    +'<p class="note">같은 이름의 3년 검색과 '+esc(where)+' 반입 물량(kg)을 1월~12월 한 해로 접어 겹친 것 · 도매 자료 '+esc(M.from)+' ~ '+esc(M.to)+' ('+esc(M.source)+')'
+    +(many && M.total>M.markets ? ' · 전국 '+M.total+'곳 중 '+esc(M.from)+'부터 하루도 빠짐없이 받은 '+M.markets+'곳만 합쳤다 (나머지는 3년치를 채우는 대로 더해진다)' : '')+' · '
+    +'<b>한창</b> = 정점 양옆으로 그 품목 최고의 절반 이상인 주 · <b>검색이 먼저 / 물량이 먼저</b> = 정점이 4~16주 차이 · <b>따로 논다</b> = 17주 넘게 차이 · <b>물량만 철</b> = 검색은 1년 내내 비슷한데 반입은 철이 있음 · <b>검색만 철</b> = 그 반대 · 곡선: 선이 검색, 칠한 면이 반입, 세로 금이 '+esc(M.lastWeek)+' 주</p>'
+    +'<div class="trbar"><span class="set-k">엇갈림</span>'
+    +WS_K.map(function(k){ var n=k[0]?(cnt[k[0]]||0):rows.length; return chip(WSF.kind===k[0],'data-wx="'+k[0]+'"',k[1]+' '+n); }).join("")
+    +'<span class="f-sp" style="flex:1"></span><span class="set-k">정렬</span>'
+    +chip(WSF.sort==="vol",'data-wsort="vol"','구매로 이어지는 검색 순')+chip(WSF.sort==="ton",'data-wsort="ton"','도매 물량 순')+chip(WSF.sort==="gap",'data-wsort="gap"','많이 엇갈린 순')+'</div>'
+    +'<div class="tbox"><div class="tscroll"><table class="trt"><thead><tr><th>키워드</th><th>월 검색수</th><th>검색 한창</th><th>도매 반입 한창</th><th>엇갈림</th><th>지금 도매 반입</th><th>kg값 (최근 4주)</th><th>주요 산지</th><th style="text-align:center">1월 ~ 12월</th></tr></thead><tbody>';
+  if(!list.length) h+='<tr><td class="empty" colspan="9">조건에 맞는 품목이 없다.</td></tr>';
+  list.slice(0,60).forEach(function(x){ var e=x.e, n=e.n, ph=phase(e.c), kl=KL[x.kind];
+    var gap = x.kind==="sfirst" ? '물량 정점이 '+x.d+'주 뒤' : x.kind==="wfirst" ? '검색 정점이 '+(-x.d)+'주 뒤' : x.kind==="apart" ? '정점이 '+Math.abs(x.d)+'주 어긋남 — 찾는 철과 나는 철이 다르다'
+      : x.kind==="wonly" ? '검색만으로는 철을 못 가린다' : x.kind==="sonly" ? '물건은 1년 내내 들어온다 — 찾는 철만 있다' : x.kind==="flat" ? '' : '정점 '+(x.d===0?'같은 주':Math.abs(x.d)+'주 차이');
+    var more=[]; if(x.tail) more.push('검색이 반입보다 '+x.tail+'주 더 남는다'); if(x.lead) more.push('검색이 '+x.lead+'주 먼저 시작');
+    var lyTxt = n.r>0 && n.ly>0 ? '작년 같은 때 '+pctArrow((n.r/n.ly-1)*100) : n.ly>0 ? '작년 같은 때는 '+ton(n.ly) : n.r>0 ? '작년 같은 때는 거래 없음' : '작년 같은 때도 거래 없음';
+    var mk = many && e.m && e.m.length ? '<br>'+e.m.map(function(m){ return esc(m[0])+' '+m[1]+'%'; }).join(' · ') : '';
+    h+='<tr data-kw="'+x.i+'"><td style="min-width:170px"><span class="kw">'+esc(e.kw)+'</span><div class="sub">도매 '+esc(e.w)+'<br>'+(many?'전국':'')+' 연 '+fmt(e.y)+'톤'+mk+(x.also.length?'<br>같은 도매: '+esc(x.also.slice(0,3).join(", ")):'')+'</div></td>'
+      +'<td class="num"><b>'+fmt(S_tot[x.i])+'</b><div class="sub">구매의도 '+(function(){ var bl=buyLevel(x.i); return bl<0?"미확인":BUY[bl]; })()+'</div></td>'
+      +'<td class="num">'+(x.S.flat>=0.35?'<span class="dim">1년 내내</span>':wsBand(x.S.s50,x.S.e50,x.S.pk))+'</td>'
+      +'<td class="num">'+(x.W.flat>=0.35?'<span class="dim">1년 내내</span>':wsBand(x.W.s50,x.W.e50,x.W.pk))+'</td>'
+      +'<td style="white-space:normal;word-break:keep-all;min-width:140px;max-width:190px"><span class="pill '+kl[1]+'">'+kl[0]+'</span>'+(gap?'<div class="sub">'+gap+'</div>':'')+more.map(function(m){ return '<div class="sub">'+m+'</div>'; }).join('')+'</td>'
+      +'<td style="white-space:normal;min-width:130px"><span class="pill '+ph[1]+'">'+ph[0]+'</span><div class="sub">최근 4주 '+ton(n.r)+'</div><div class="sub">'+lyTxt+'</div></td>'
+      +'<td class="num">'+(n.rp?'<b>'+fmt(n.rp)+'원</b><div class="sub">작년 '+(n.lyp?fmt(n.lyp)+'원 · '+pct(n.rp,n.lyp):'없음')+'</div>':'<span class="dim">거래 없음</span>')+'</td>'
+      +'<td>'+(e.p&&e.p.length?e.p.map(function(p){ return esc(p[0])+' <span class="dim">'+p[1]+'%</span>'; }).join('<br>'):'<span class="dim">—</span>')+'</td>'
+      +'<td style="text-align:center;min-width:172px">'+wsSpark(x.sc,e.c,now)+'</td></tr>'; });
+  return h+'</tbody></table></div></div>'+(list.length>60?'<p class="note" style="margin:8px 0 0">위 60개만 보인다 (전체 '+list.length+'개).</p>':'')
+    +'<p class="note" style="margin:8px 0 0">도매 자료는 1주에 한 번 새로 받는다 · 곡선과 최근 4주는 '+esc(M.lastWeek)+' 주(월~일)까지 · 품목 전체(사과 · 망고 …)에는 수입도 들어 있다 · 산지는 출하 주소라 서울 ○○구(유통인 주소)는 뺐다 · 지금 반입의 "한창 · 들어오는 중 · 끝물"은 3년 평균 곡선에서 이 주의 자리다'
+    +(many?' · 합친 시장: '+esc((M.names||[]).join(" · ")):'')+'</p></div>';
 }
 
 /* ── 시장 지도 ──

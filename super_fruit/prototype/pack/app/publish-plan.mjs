@@ -22,7 +22,9 @@ const bins = fs.readdirSync(path.join(HERE, "z")).filter(f => /^data-(rel|dict)-
   .sort((a, b) => (a.includes("dict") - b.includes("dict")) || num(a) - num(b)).map(f => "z/" + f);
 /* keyword-lab.js = 화면 코드 (11/04 화면 파일에서 뺐다 — 새 세션이 다시 올리기 전에 읽어야 하는 화면 파일을 405KB → 72KB 로) */
 /* data-tags.js = 네이버 태그사전 (11/27 fetch-tags.mjs — 상품명 만들기의 태그 후보). 아직 없으면 빼고 짠다 */
-const main = ["keyword-lab.js", "data-kw.js", "data-meta.js", "data-relidx.js", "data-trend.js", "data-click.js", "data-shop.js", "data-tags.js", "data-head.js"]
+/* data-wholesale.js = 전국 공영도매시장 반입 곡선 (12/03 build-wholesale.mjs — 트렌드 탭을 열 때만 화면이 불러온다).
+   keyword-lab.js 보다 먼저 올린다: 화면 코드가 이 파일을 찾으므로 */
+const main = ["data-wholesale.js", "keyword-lab.js", "data-kw.js", "data-meta.js", "data-relidx.js", "data-trend.js", "data-click.js", "data-shop.js", "data-tags.js", "data-head.js"]
   .filter(p => fs.existsSync(path.join(HERE, p)));
 const size = p => fs.statSync(path.join(HERE, p)).size;
 
