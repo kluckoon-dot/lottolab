@@ -1186,7 +1186,7 @@ function renderTable(){
     var a=R[i], s=ST(i), c=CA(i), tr=el("tr");
     if(!NOSEL && i===CUR) tr.className="sel";
     tr.onclick=function(){
-      CUR=i; NOSEL=false; document.getElementById("exact").value=R[i][K.KW];
+      CUR=i; NOSEL=false; setExact(R[i][K.KW]);
       var was=body.querySelector("tr.sel"); if(was) was.className=""; tr.className="sel";   /* 표를 다시 그리지 않는 경우에도 고른 줄 표시는 옮긴다 */
       /* 연관 보기 중이면 그 자리를 지키고, 아니면 하나 파고든다 */
       /* 네이버 키워드도구 목록(받아 둔 것 · 실시간)을 보는 중이면 목록은 그대로 두고 위 카드만 바꾼다. 그 키워드로 파고들려면 검색을 누른다 */
@@ -1409,7 +1409,7 @@ function won(v){ var s=v<0?"−":""; v=Math.abs(v); return s+(v>=1e8?(v/1e8).toF
 function pctArrow(p){ if(p==null||!isFinite(p)) return '<b>—</b>'; var r=Math.round(p);
   return '<b class="'+(r>=5?"up":r<=-5?"down":"")+'">'+(r>0?"▲ ":r<0?"▼ ":"")+Math.abs(r)+'%</b>'; }
 function pickKw(j){
-  CUR=j; NOSEL=false; document.getElementById("exact").value=R[j][K.KW];
+  CUR=j; NOSEL=false; setExact(R[j][K.KW]);
   renderHero(); renderBuy(); renderTable(); setTab("detail"); window.scrollTo({top:0,behavior:"smooth"});
 }
 function playbook(i){
@@ -1881,7 +1881,7 @@ function renderXls(){
       F.relOrder=null;
       F.relLabel=esc(XKIND[rec.kind])+' <b>'+esc(rec.rows[0].kw)+'</b> 목록 '+idx.length+'개<span class="rel-src">'+esc(rec.file||"")+'</span>';
       F.q=""; document.getElementById("q").value="";
-      CUR=BYKW[rec.rows[0].kw]!=null?BYKW[rec.rows[0].kw]:idx[0]; NOSEL=false;
+      CUR=BYKW[rec.rows[0].kw]!=null?BYKW[rec.rows[0].kw]:idx[0]; NOSEL=false; setExact(R[CUR][K.KW]);
       LIMIT=100; setTab("gold"); refresh(); window.scrollTo({top:0,behavior:"smooth"});
     };
   });
@@ -2677,7 +2677,7 @@ function renderHintChips(){
       b.innerHTML=emojiFor(h.name,h.name)+' <span>'+h.name+'</span> <span class="n">'+ok+'/'+h.all+'</span>';
       b.onclick=function(){
         var on = F.relSeed !== R[h.top][K.KW];
-        if(on){ CUR=h.top; NOSEL=false; F.hint=""; setRel(CUR); document.getElementById("exact").value=R[h.top][K.KW]; }
+        if(on){ CUR=h.top; NOSEL=false; F.hint=""; setRel(CUR); setExact(R[h.top][K.KW]); }
         else { clearRel(); }
         CURPAGE(); refresh();
       };
@@ -2860,8 +2860,9 @@ function renderHero(){
     if(!(v>=0) || document.getElementById("prodIn").value==="") return;
     setManualProd(a[K.KW], v); renderHero(); renderTable();
   };
+  /* 보갬이 쳐 놓고 아직 안 찾은 글자(EXDIRTY)는 고른 키워드로 덮지 않는다 (12/2) */
   var ipt=document.getElementById("exact");
-  if(document.activeElement!==ipt) ipt.value=a[K.KW];
+  if(document.activeElement!==ipt && !EXDIRTY) ipt.value=a[K.KW];
   renderHintChips();
 }
 
@@ -2961,6 +2962,7 @@ function splitKws(v){
 async function multiFind(list){
   var note=document.getElementById("exactNote");
   if(!list.length) return;
+  qMark();
   var idx=[], miss=[], head="";
   if(LIVE){
     note.innerHTML='<b>'+list.length+'개</b> 네이버에서 받아오는 중…';
@@ -2984,7 +2986,7 @@ async function multiFind(list){
   }
   if(!LIVE) miss.forEach(function(k){ reqAdd(k,"kw"); });
   recalc();
-  F.q=""; document.getElementById("q").value="";
+  qClear();
   if(!F.rel) openRelFilters();
   F.rel=new Set(idx); F.relSeed=""; F.relName="";
   F.relLabel='여러 키워드 <b>'+idx.length+'</b>개<span class="rel-src">'+(LIVE?"NAVER 검색광고 실시간":"저장된 숫자 · 실시간 아님")+' · 넣은 순서대로</span>';
@@ -3021,6 +3023,7 @@ function ensureFresh(i){
 }
 async function liveFind(v, fresh, wide){
   var note=document.getElementById("exactNote");
+  qMark();
   note.innerHTML='<b>'+esc(v)+'</b> 네이버에서 받아오는 중…'+(wide?' <span style="opacity:.7">확장 목록은 세 겹으로 모은다. 처음에는 15초쯤 걸린다.</span>':'');
   try{
     var res=await fetch("/api/live?kw="+encodeURIComponent(v)+(fresh?"&fresh=1":"")+(wide?"&wide=1":""));
@@ -3032,8 +3035,8 @@ async function liveFind(v, fresh, wide){
     if(ex==null){
       note.innerHTML='<b>'+esc(v)+'</b> 는 네이버가 정확히 같은 키워드로 돌려주지 않았다. 연관 '+idx.length+'개는 받았다.';
       if(idx.length){ CUR=idx[0]; NOSEL=false; }
-    } else { CUR=ex; NOSEL=false; }
-    F.q=""; document.getElementById("q").value="";
+    } else { CUR=ex; NOSEL=false; if(exactIs(v)) EXDIRTY=false; }
+    qClear();
     if(!F.rel) openRelFilters();
     /* 기본은 네이버 키워드도구가 준 목록 그대로, 준 순서 그대로. 확장(wide)일 때만 같은 품목 수집분을 더한다 */
     F.rel= j.wide ? new Set(idx.concat(sameItem(CUR))) : new Set(idx);
@@ -3061,6 +3064,7 @@ function exactFind(){
   var v=document.getElementById("exact").value.trim();
   var note=document.getElementById("exactNote");
   if(!v){ note.textContent="키워드를 정확히 입력해라. 철자가 다르면 다른 시장으로 본다."; return; }
+  qMark();
   if(v.indexOf(",")>=0) return multiFind(splitKws(v));
   if(LIVE) return liveFind(v,false);
   staticFind(v);
@@ -3076,7 +3080,7 @@ function staticFind(v, prefix, tried){
       var b= ok ? relBaked(vk) : null;
       if(b && !(vk in BYKW) && b.idx.length){
         /* 네이버가 씨앗과 똑같은 키워드는 돌려주지 않은 경우: 목록만 보여 준다 */
-        CUR=b.idx[0]; NOSEL=false; F.q=""; document.getElementById("q").value="";
+        CUR=b.idx[0]; NOSEL=false; qClear();
         if(!F.rel) openRelFilters();
         F.relTier=0; relUseBaked(b, vk); recalc(); relAuto();
         note.innerHTML=prefix+'<b>'+esc(v)+'</b> 는 네이버가 정확히 같은 키워드로 돌려주지 않았다. 받아 둔 연관 '+fmt(b.idx.length)+'개를 보여 준다.';
@@ -3088,7 +3092,8 @@ function staticFind(v, prefix, tried){
     return;
   }
   if(v in BYKW){
-    CUR=BYKW[v]; NOSEL=false; F.q=""; document.getElementById("q").value="";
+    CUR=BYKW[v]; NOSEL=false; qClear();
+    if(exactIs(v)) EXDIRTY=false;   /* 친 것을 찾았다 → 이제 검색창은 고른 키워드를 따라간다 */
     setRel(CUR);
     note.innerHTML=prefix+(prefix?'':esc(v)+' 수집본에서 찾았다 ('+srcLabel(CUR)+' 기준, 실시간 아님). ')+'아래 목록을 <b>'+esc(v)+'의 연관 키워드</b>로 좁혔다.';
     CURPAGE(); refresh(); return;
@@ -3115,7 +3120,7 @@ function staticFind(v, prefix, tried){
     : '<b>'+esc(v)+'</b> 는 '+nowhere)
     + '<span class="req-msg" data-reqk="'+esc(vk)+'">'+reqMsgHtml(vk)+'</span>';
   note.querySelectorAll("[data-k]").forEach(function(n){
-    n.onclick=function(e){ e.preventDefault(); document.getElementById("exact").value=n.dataset.k; exactFind(); };
+    n.onclick=function(e){ e.preventDefault(); setExact(n.dataset.k); exactFind(); };
   });
 }
 document.getElementById("exactGo").onclick=exactFind;
@@ -3130,6 +3135,22 @@ document.getElementById("multiIn").addEventListener("keydown",function(e){
   if(e.key==="Enter" && (e.ctrlKey||e.metaKey)) multiFind(splitKws(this.value)); });
 document.getElementById("multiGo").onclick=function(){ multiFind(splitKws(document.getElementById("multiIn").value)); };
 document.getElementById("exact").addEventListener("keydown",function(e){ if(e.key==="Enter") exactFind(); });
+/* ── 검색창에 친 글자는 보갬 것이다 (2026-12-02, 보갬 "검색창에 텍스트를 치면 가끔 자동으로 삭제") ──
+   전에는 고른 키워드를 검색창에 다시 적을 때 "커서가 검색창에 있나" 만 봤다. 그래서 치고 나서 검색을 누르기 전에
+   다른 곳(판매가 · 표 정렬 · 탭 · 늦게 끝난 목록 읽기)을 건드리면 친 글자가 고른 키워드로 바뀌었고, 섹션을 누르면 지워졌다.
+   이제 친 글자(EXDIRTY)는 그것을 찾아냈거나, 보갬이 줄 · 칩 · 링크를 눌러 다른 키워드를 고르거나, × 를 누를 때만 바뀐다. */
+var EXDIRTY=false;
+document.getElementById("exact").addEventListener("input",function(){ EXDIRTY=true; });
+function setExact(v){ document.getElementById("exact").value=v; EXDIRTY=false; }
+function exactIs(v){ return document.getElementById("exact").value.replace(/\s+/g,"")===String(v).replace(/\s+/g,""); }
+/* 키워드 찾기 칸(q): 검색을 시작할 때의 글자를 적어 두고, 목록을 늦게 읽어 온 뒤에는 그 사이 보갬이 새로 친 글자면 남긴다 (12/2) */
+var QAT=null;
+function qMark(){ QAT=document.getElementById("q").value; }
+function qClear(){
+  var q=document.getElementById("q");
+  if(QAT!==null && q.value!==QAT) return;
+  clearTimeout(qt); F.q=""; q.value="";   /* 치는 중 걸어 둔 0.18초 뒤 거르기도 멈춘다 — 안 그러면 지운 글자로 다시 걸러진다 */
+}
 document.getElementById("exactNote").textContent="정확히 같은 키워드만 찾는다. 샤인머스캣과 샤인머스켓은 다른 시장이라 서로 대신 보여주지 않는다.";
 /* 검색 전 상태로. CUR 는 안에서 쓰는 자리가 많아 값을 비우지 않고, 화면이 NOSEL 을 보고 빈 상태를 그린다 */
 function exactHint(){ return LIVE
@@ -3138,11 +3159,12 @@ function exactHint(){ return LIVE
 function noSel(){
   var t=topN(1); if(t.length) CUR=t[0];
   NOSEL=true;
-  document.getElementById("exact").value="";
+  if(!EXDIRTY) setExact("");   /* 섹션을 바꿔도 쳐 놓고 아직 안 찾은 글자는 남긴다 (12/2) */
   document.getElementById("exactNote").innerHTML=exactHint();
 }
 document.getElementById("exactClear").onclick=function(){
   if(F.rel) clearRel();
+  setExact("");
   noSel(); CURPAGE(); refresh();
   document.getElementById("exact").focus();
 };
@@ -3706,7 +3728,7 @@ function renderTrend(){
   box.querySelectorAll("[data-m]").forEach(function(b){ b.onclick=function(){ TRF.min=+b.dataset.m; renderTrend(); }; });
   box.querySelectorAll("[data-b]").forEach(function(b){ b.onclick=function(){ TRF.buy=!TRF.buy; renderTrend(); }; });
   box.querySelectorAll("tr[data-kw]").forEach(function(tr){ tr.onclick=function(){ pickKw(+tr.dataset.kw); }; });
-  box.querySelectorAll("tr[data-item]").forEach(function(tr){ tr.onclick=function(){ document.getElementById("exact").value=tr.dataset.item; setTab("gold"); exactFind(); window.scrollTo({top:0,behavior:"smooth"}); }; });
+  box.querySelectorAll("tr[data-item]").forEach(function(tr){ tr.onclick=function(){ setExact(tr.dataset.item); setTab("gold"); exactFind(); window.scrollTo({top:0,behavior:"smooth"}); }; });
 }
 
 /* ── 시장 지도 ──

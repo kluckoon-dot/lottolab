@@ -362,6 +362,8 @@ tbody tr.sel{background:var(--brand-soft)}
 .hs-box>svg{flex:none;width:17px;height:17px;opacity:.5}   /* 차트용 svg{width:100%} 가 아이콘까지 먹는다 */
 .hs-box input{flex:1;min-width:0;border:0;background:transparent;color:var(--ink);
   font-size:19px;font-weight:700;padding:13px 0;outline:none;font-family:inherit}
+/* 브라우저가 검색칸 끝에 붙이는 × 는 글자만 지우고 화면은 그대로 둬서, 끝을 누르다 친 글자가 사라졌다. 옆의 × 단추(전부 처음으로)만 둔다 (12/2) */
+.hs-box input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;display:none}
 .hs-x{flex:none;height:100%;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
   border-radius:9px;width:42px;font-size:17px;cursor:pointer}
 .hs-go{flex:none;border:0;background:var(--brand-ink);color:#fff;border-radius:10px;
