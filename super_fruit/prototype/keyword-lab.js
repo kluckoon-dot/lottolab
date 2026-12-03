@@ -251,6 +251,9 @@ function catMake(seeds){
   one.push("잣","톳");
   for(i=0;i<CAT_MORE.length;i++){ M[CAT_MORE[i]]=CAT_MORE[i]; if(CAT_MORE[i].length>mx) mx=CAT_MORE[i].length; }
   for(k in CAT_VAR){ M[k]=CAT_VAR[k]; if(k.length>mx) mx=k.length; }
+  /* 사전 낱말의 앞부분(2글자~). constructor · __proto__ 는 M 이 물려받은 이름이라 전처럼 보이게 같이 넣는다(12/03 빠르게) */
+  var MP={}; for(k in M) for(var mq=2;mq<=k.length;mq++) MP[k.slice(0,mq)]=1;
+  ["constructor","__proto__"].forEach(function(w){ for(var mq=2;mq<=w.length;mq++) MP[w.slice(0,mq)]=1; });
   /* 대표 이름으로 접는다. 감홍사과 · 꿀사과 → 사과, 거봉포도 → 포도, 신고배 → 배. 뒤에 더 짧은 품목이 붙어 있으면 그것이 품목이다 */
   var canon=function(w){ var c=M[w]; if(c!==w) return c; if(CAT_KEEP[w]) return w;
     for(var s=1;s<w.length-1;s++){ var t=w.slice(s); if(M[t]) return M[t]===t ? t : M[t]; }
@@ -283,8 +286,9 @@ function catMake(seeds){
     var best=null, i, L, p, j, c, q, bare=kw.replace(CAT_STRIP,"");
     /* 꾸밈말을 떼면 한 글자 품목만 남는가 (배추천 = 배 + 추천, 추석배, 밤10kg). 배추 · 밤고구마 같은 긴 품목보다 먼저 본다 */
     if(bare.length===1 && one.indexOf(bare)>=0) return fin(bare);
-    for(i=0;i<kw.length;i++) for(L=Math.min(mx,kw.length-i);L>=2;L--){
-      p=kw.slice(i,i+L); if(!M[p] || (CAT_NOT[p] && CAT_NOT[p].test(kw))) continue;
+    for(i=0;i<kw.length;i++) for(L=2;L<=Math.min(mx,kw.length-i);L++){
+      p=kw.slice(i,i+L); if(!MP[p]) break;   /* 이 조각으로 시작하는 사전 낱말이 없으면 더 길게 떼어 봐도 없다 */
+      if(!M[p] || (CAT_NOT[p] && CAT_NOT[p].test(kw))) continue;
       var end=i+L, gen=GEN[p]?1:0;
       /* 뒤에서 끝나는 것이 이긴다. 다만 '과일' 같은 뭉뚱그린 말은 진짜 품목이 있으면 진다 */
       if(!best || (best.gen&&!gen) || (best.gen===gen && (end>best.end || (end===best.end && L>best.L)))) best={ s:i, end:end, L:L, w:p, gen:gen };
@@ -341,7 +345,7 @@ function catMake(seeds){
 /* 줄마다 한 번만 낸다: [윗자리 경로, 끝 칸].
    전에는 아이템스카우트 값만 써서, 엑셀을 넣은 적 있는 '배' 34개 말고는 전부 빈칸이었다 —
    사과를 찾아도 고를 수 있는 칸이 '배' 하나뿐이던 까닭이다. */
-var CATFN=null, CATC=[];
+var CATFN=null, CATC=[], ITEMC=new Map();   /* ITEMC: 키워드 → itemCat 결과(12/03 빠르게, buildCats 로 비우지 않음) */
 /* 글자로 품목을 못 읽는 키워드는 네이버 이웃 품목(그 키워드를 목록에 띄운 씨앗들의 품목이 한 품목으로 모인 것 · build-web.mjs)을 쓴다. 엔부 → 사과 */
 var NBCAT={}; (function(){ var nb=(window.KWHEAD&&window.KWHEAD.nb)||{}; for(var k in nb) NBCAT[String(k).replace(/\s+/g,"").toLowerCase()]=nb[k]; })();
 function nbOf(kw){ return NBCAT[String(kw).replace(/\s+/g,"").toLowerCase()]||""; }
@@ -361,7 +365,7 @@ function catRow(i){
       if(CAT_MAP[leaf]) c=CAT_MAP[leaf];
       else if(CAT_LEAF[leaf]) c=[CAT_LEAF[leaf], leaf];
       else { if(a[0]==="식품") a.shift(); c=[a.join(" > ")||"식품", leaf]; }
-    } else { var raw=itemCat(R[i][K.KW]); c= raw ? (CAT_MAP[raw] || ["기타", raw]) : ["",""]; }
+    } else { var kq=R[i][K.KW], raw=ITEMC.get(kq); if(raw===undefined){ raw=itemCat(kq); ITEMC.set(kq, raw); } c= raw ? (CAT_MAP[raw] || ["기타", raw]) : ["",""]; }
     CATC[i]=c;
   }
   return c;
@@ -375,8 +379,20 @@ function catFull(i){ var c=catRow(i); return c[1] ? (c[0] && c[0]!=="기타" && 
 function buildCats(){ CATC=[]; }
 /* 고르는 칸. 지금 걸린 다른 조건을 통과한 키워드로만 센다 —
    사과를 찾았으면 사과의 연관 키워드가 들어 있는 칸들이 나온다 */
+var CATW=0;   /* 0 아직 · 1 쉬는 틈에 세는 중 · 2 다 셈 (12/03 빠르게) */
+function catWarm(){
+  if(CATW) return; CATW=1;
+  var ric=window.requestIdleCallback || function(f){ return setTimeout(function(){ f({ timeRemaining:function(){ return 8; } }); }, 16); };
+  var i=0, go=function(dl){ if(CATW===2) return;
+    var until=performance.now()+Math.max(4, Math.min(10, dl.timeRemaining()));
+    for(; i<N; i++){ if((i&63)===0 && performance.now()>until) break; if(passes(i)) catRow(i); }   /* 칸 목록에 드는 줄(지금 필터를 통과한 줄)만 */
+    if(i<N) ric(go, { timeout:500 }); else { CATW=2; catFacet(); } };
+  ric(go, { timeout:500 });
+}
+function catWarmNow(){ if(CATW===2) return; CATW=2; catFacet(); }   /* 남은 셈은 catFacet 이 통과한 줄만 한다(전과 같은 양) */
 function catFacet(){
   var sel=document.getElementById("fCat"); if(!sel) return;
+  if(CATW!==2 && !F.cat){ catWarm(); return; }   /* 첫 화면: 칸 목록은 쉬는 틈에(위 catWarm) */
   /* 네이버 분류대로 묶는다: 윗자리(신선식품 > 과일)마다 한 묶음, 그 안에 끝 칸(사과 · 배 …).
      신선식품 묶음을 먼저, 그 안에서는 키워드가 많은 순 */
   var keep=F.cat, grp={}, none=0, leaves=0; F.cat="";
@@ -1023,6 +1039,7 @@ document.querySelectorAll(".rin").forEach(function(inp){
   });
 });
 document.getElementById("fCat").onchange=function(e){ F.cat=e.target.value; LIMIT=100; renderTable(); };
+["pointerdown","focus","keydown"].forEach(function(ev){ document.getElementById("fCat").addEventListener(ev, catWarmNow); });   /* 칸 목록을 아직 다 못 셌으면 지금 끝낸다 */
 
 /* 걸려 있는 조건을 칩으로 늘어놓는다. 하나씩 × 로 풀거나 맨 앞 × 로 다 푼다. */
 function rngText(a,b,unit){ var f=function(v){ return v>=1000?fmt(v):String(v); };
