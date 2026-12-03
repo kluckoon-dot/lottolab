@@ -94,4 +94,5 @@
 
 ## 파일
 - `prototype/keyword-lab.js` · `prototype/pack/app/keyword-lab.js` · `prototype/update/app/keyword-lab.js` (같은 파일, 저녁 판 sha256 6b1d7c76…)
+  - 12/03 밤 판(트렌드 탭 정리 · 밝기 · 표 제목 정렬 · 키워드 고르기 멈춤 고침)은 [43](43-trend-tabs-theme-sort.md).
 - 만든 곳: `클로드\20261203_키워드랩_제철달력\03_편집\patch-calendar.cjs` (02_원본 v202 + ws-calendar.js → site/keyword-lab.js, 몇 번 돌려도 같은 결과)

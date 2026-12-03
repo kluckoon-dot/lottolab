@@ -376,7 +376,8 @@ function catParent(i){ return catRow(i)[0]; }
 /* 온 경로. "신선식품 > 과일 > 사과" */
 function catFull(i){ var c=catRow(i); return c[1] ? (c[0] && c[0]!=="기타" && c[0]!==c[1] ? c[0]+" > " : "")+c[1] : ""; }
 /* 엑셀이 들어와 카테고리가 바뀌면 다시 낸다 */
-function buildCats(){ CATC=[]; }
+var MPV=0, MPC=null;   /* 시장 지도 칸 셈 보관 (18) */
+function buildCats(){ CATC=[]; MPV++; }
 /* 고르는 칸. 지금 걸린 다른 조건을 통과한 키워드로만 센다 —
    사과를 찾았으면 사과의 연관 키워드가 들어 있는 칸들이 나온다 */
 var CATW=0;   /* 0 아직 · 1 쉬는 틈에 세는 중 · 2 다 셈 (12/03 빠르게) */
@@ -509,7 +510,7 @@ var C_cvr=new Float32Array(CAP), C_gold=new Int16Array(CAP),
 function ST(i){ return { tot:S_tot[i], moShare:S_mo[i], demand:S_dem[i], comp:S_cmp[i], compScore:S_cs[i] }; }
 function CA(i){ return { cvr:C_cvr[i], gold:C_gold[i], v:VN[C_v[i]], adOk:!!C_ad[i], cmpOk:!!C_cm[i], noBuy:!!C_nb[i] }; }
 
-function recalc(){
+function recalc(){ MPV++;
   var mg=marginOf(), tgt=SET.tgtCvr, mult=roasMult(), m=mg.margin;
   var badMargin = mg.rate<RULE.marginMin;
   for(var i=0;i<N;i++){
@@ -867,7 +868,11 @@ var SORTKEY={
   cvr:   function(i){ var v=C_cvr[i]; return isFinite(v)?v:1e9; },
   gold:  function(i){ return C_gold[i]; },
   buy:   function(i){ return S_ir[i]; },
-  ask:   function(i){ return F.relOrder && F.relOrder[i]!=null ? -F.relOrder[i] : -1e6; }
+  ask:   function(i){ return F.relOrder && F.relOrder[i]!=null ? -F.relOrder[i] : -1e6; },
+  kw:    function(i){ return R[i][K.KW]; },   /* 글자 차례(가나다) — 12/03 밤 */
+  bid2:  function(i){ return R[i][K.BM2]||0; },
+  bid3:  function(i){ return R[i][K.BM3]||0; },
+  verdict: function(i){ return C_v[i]; }   /* 0 린정 · 1 반린정 · 2 패스 */
 };
 function sortKey(){ return SORT.k || (F.rel ? (F.relOrder?"ask":"tot") : "gold"); }
 /* 걸러진 전부를 지금 정렬로 줄 세운다. 복사·다운로드도 이것을 쓴다. */
@@ -1017,11 +1022,15 @@ document.getElementById("fVolP").querySelectorAll(".chip").forEach(function(c){
       LIMIT=100; renderTable(); },250);
   });
 });
+(function(){ var t=document.querySelector("table.kwt"); if(!t) return;   /* 키워드 · 2위 · 3위 · 판정 칸도 누르게(12/03 밤) */
+  var kh=t.querySelector("th.kwh"); if(kh){ kh.classList.add("srt"); kh.dataset.sort="kw"; }
+  [].forEach.call(t.querySelectorAll("tr.ch th:not(.srt)"), function(h){ var k={ "2위":"bid2", "3위":"bid3", "판정":"verdict" }[h.textContent.trim()]; if(k){ h.classList.add("srt"); h.dataset.sort=k; } });
+})();
 document.querySelectorAll("th.srt").forEach(function(h){
   h.onclick=function(){
-    var k=h.dataset.sort;
-    if(sortKey()===k && SORT.k) SORT.dir=-SORT.dir;
-    else { SORT.k=k; SORT.dir = (k==="cvr") ? 1 : -1; }   /* 손익분기는 낮을수록 좋다 */
+    var k=h.dataset.sort, d0=(k==="cvr"||k==="kw"||k==="verdict") ? 1 : -1;   /* 손익분기는 낮을수록 · 글자와 판정은 앞에서부터 */
+    var cur=SORT.k ? { k:SORT.k, dir:SORT.dir } : { k:sortKey(), dir:-1 }, n=hsNext(cur, k, d0);   /* ↓ · ↑ · 원래대로 (table-sort.js) */
+    if(!n || (!SORT.k && n.k===sortKey() && n.dir===-1)) SORT.k=null; else { SORT.k=n.k; SORT.dir=n.dir; }
     LIMIT=100; renderTable();
   };
 });
@@ -1377,7 +1386,7 @@ function cell(k,v,s){ return '<div class="v-cell"><div class="v-k">'+k+'</div><d
 function renderDetail(){
   document.getElementById("panel-detail").classList.toggle("nosel", NOSEL);
   document.getElementById("detailEmpty").hidden=!NOSEL; if(NOSEL) return;
-  renderDetail0(); drawCombo(); ratioCards(); }
+  renderDetail0(); drawCombo(); ratioCards(); dsRender(); }
 /* ── 작전 보드 ──
    상세 맨 위. 숫자 풀이 대신 "언제 · 얼마에 · 무엇으로" 를 바로 보여준다.
    (전에는 여기에 발견 경로 · 왜 ○○ · 주의 · 의도 판정이 있었다. 보갬이 쓰지 않는 칸이라 뺐다) */
@@ -2612,7 +2621,7 @@ var SMULTI={}, SONE=[], SMAX=0, SPRE={};   /* SPRE: 두 글자 이상 품목 이
 for(var si=0;si<SEEDS.length;si++){
   var sw=SEEDS[si];
   if(sw.length===1) SONE.push(sw);
-  else { SMULTI[sw]=1; if(sw.length>SMAX) SMAX=sw.length; for(var sp=2;sp<=sw.length;sp++) SPRE[sw.slice(0,sp)]=1; }
+  else { SMULTI[sw]=1; if(sw.length>SMAX) SMAX=sw.length; for(var spn=2;spn<=sw.length;spn++) SPRE[sw.slice(0,spn)]=1; }   /* 이름 sp 는 머리 카드 함수 sp() 를 덮어써서 안 된다(12/03 밤 고침) */
 }
 function groupsOf(kw){
   var g=[], seen={};
@@ -3713,59 +3722,176 @@ function trSpark(v){
 }
 function trPct(p){ return p==null ? '<span class="dim">—</span>' : p>=3 ? '<b class="up">▲ '+(p+1).toFixed(1)+'배</b>' : pctArrow(p*100); }
 function trSeason(st){ return st.ph===0 ? '<b>'+st.wk+'주 뒤</b> · 지금의 '+st.rise.toFixed(1)+'배' : (st.rise!=null && st.rise>=1.2 && st.wk>=1 ? st.wk+'주 뒤 · '+st.rise.toFixed(1)+'배' : '<span class="dim">더 오를 철이 아니다</span>'); }
-var TRF={ grp:"", sort:"soon", min:1000, buy:true };
+/* ── 트렌드 탭 (12/03 밤 보갬: "스크롤이 너무 길어 불편 — 제철 달력을 맨 위로, 품목 타이밍 · 지금 오르는 키워드 · 곧 철이 오는 키워드를
+   윈도우 탐색기 같은 탭으로 한데 모아 각 60개씩, 어떤 기준인지 · 어떤 기준으로 볼지 고르게") ──
+   차례(12/03 밤 보갬 다시: "제철 달력은 트렌드 밑 최상단, 세 섹션은 그 밑"): 제철 달력(맨 위 · 처음 12품목, 아래 단추로 나머지) → 탭 카드(셋 중 하나만 그린다).
+   묶음(과일 · 채소 …)은 카드마다 안에서 고른다 — 달력은 달력 묶음(WSF.grp), 탭 카드는 세 탭이 같이 쓰는 묶음(TRF.grp).
+   탭마다: 기준(어떤 키워드가 들어오나) · 거르기(묶음 · 월 검색수 · 살 사람) · 정렬(칩, 또는 표 제목을 눌러 ↓ · ↑ · 원래대로) · 위 60개.
+   빠르게: 탭 · 칩을 누르면 탭 카드만 다시 그린다(달력은 그대로). 이벤트는 카드에 한 번씩(위임).
+     거른 목록은 (묶음 · 월 검색수 · 살 사람) 이 같으면 다시 세지 않는다(TRC). 트렌드 탭에 들어올 때마다 새로 센다. */
+var TRF={ grp:"", sort:"soon", min:1000, buy:true, tab:"item", us:"mom", ss:"wk", hs:{ item:null, up:null, soon:null } }, TRC=null, TRG=[];
+/* 제목 눌러 정렬(table-sort.js): 탭마다 따로. 다음 정점 = 그 주까지 남은 주(더 오를 철이 아니면 빈 값) */
+function trPeak(s){ return s.ph===0 ? s.wk : (s.rise!=null && s.rise>=1.2 && s.wk>=1 ? s.wk : null); }
+var TRH={
+  item:{ name:function(k){ return k; }, n:function(k,D){ return D.items[k].n; }, tot:function(k,D){ return D.items[k].tot; }, mom:function(k,D){ return D.items[k].st.mom; },
+         yoy:function(k,D){ return D.items[k].st.yoy; }, pk:function(k,D){ return trPeak(D.items[k].st); }, ph:function(k,D){ return D.items[k].st.ph; } },
+  kw:{ kw:function(i){ return R[i][K.KW]; }, tot:function(i){ return S_tot[i]; }, mom:function(i,D){ return D.kw[i].mom; }, yoy:function(i,D){ return D.kw[i].yoy; },
+       pk:function(i,D){ return trPeak(D.kw[i]); }, buy:function(i){ return S_ir[i]>=0 ? S_ir[i] : null; }, v:function(i){ return C_v[i]; } } };
 function trGroupOf(meta){ return meta ? String(meta[0]).split(" > ").pop() : ""; }
+function trChip(on,attr,label){ return '<button type="button" class="chip'+(on?' on':'')+'" '+attr+'>'+label+'</button>'; }
+var TRX_ICON={
+  item:'<rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.2"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.2"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.2"/><rect x="9" y="9" width="4.8" height="4.8" rx="1.2"/>',
+  up:'<path d="M2 11.6 6 7.6l2.6 2.6L14 4.8"/><path d="M10.2 4.6H14v3.8"/>',
+  soon:'<rect x="2" y="3.2" width="12" height="10.8" rx="2"/><path d="M2 6.6h12M5.4 1.8v2.8M10.6 1.8v2.8"/><circle cx="10.4" cy="10.3" r="1.3" fill="currentColor" stroke="none"/>' };
+var TRX_T=[["item","품목 타이밍","품목 타이밍"],["up","지금 오르는 키워드","오르는 중"],["soon","곧 철이 오는 키워드","곧 철"]];
+function trStyle(){
+  if(document.getElementById("trxStyle")) return;
+  var css=[
+  '#trx{--trx-strip:var(--surface-2);padding:0}',
+  '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #trx{--trx-strip:var(--bg)}}',
+  ':root[data-theme="dark"] #trx{--trx-strip:var(--bg)}',
+  /* 탐색기 탭 띠: 띠는 한 톤 어둡게, 고른 탭은 아래 판과 같은 색으로 이어 붙고 양 밑동이 안쪽으로 둥글다. 안 고른 탭 사이엔 가는 금 */
+  '#trx .trx-strip{position:sticky;top:0;z-index:6;display:flex;align-items:flex-end;padding:7px 12px 0;background:var(--trx-strip);border-radius:9px 9px 0 0;overflow-x:auto;scrollbar-width:none}',
+  '#trx .trx-strip::-webkit-scrollbar{display:none}',
+  '#trx .trx-tab{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;height:33px;margin:0 1px 5px;padding:0 12px 0 11px;border:0;border-radius:7px;background:transparent;font:inherit;font-size:13px;font-weight:600;color:var(--ink-2);cursor:pointer;white-space:nowrap}',
+  '#trx .trx-tab:hover{background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink)}',
+  '#trx .trx-tab:not([aria-selected="true"])+.trx-tab:not([aria-selected="true"])::before{content:"";position:absolute;left:-2px;top:9px;bottom:9px;border-left:1px solid var(--line-strong)}',
+  '#trx .trx-tab[aria-selected="true"]{height:38px;margin-bottom:0;border-radius:8px 8px 0 0;background:var(--surface);color:var(--ink);font-weight:800;z-index:1}',
+  '#trx .trx-tab[aria-selected="true"]::before,#trx .trx-tab[aria-selected="true"]::after{content:"";position:absolute;bottom:0;width:8px;height:8px;pointer-events:none}',
+  '#trx .trx-tab[aria-selected="true"]::before{left:-8px;background:radial-gradient(circle at 0 0,transparent 7.5px,var(--surface) 8px)}',
+  '#trx .trx-tab[aria-selected="true"]::after{right:-8px;background:radial-gradient(circle at 100% 0,transparent 7.5px,var(--surface) 8px)}',
+  '#trx .trx-tab:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}',
+  '#trx .trx-tab svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;color:var(--ink-3)}',
+  '#trx .trx-tab[aria-selected="true"] svg{color:var(--brand)}',
+  '#trx .trx-tab .ct{font-size:11px;font-weight:700;line-height:18px;padding:0 7px;border-radius:999px;background:var(--surface-3);color:var(--ink-2);font-variant-numeric:tabular-nums}',
+  '#trx .trx-tab[aria-selected="true"] .ct{background:var(--brand-soft);color:var(--brand-ink)}',
+  '#trx .trx-tab .s{display:none}',
+  '#trx .trx-p{padding:14px 15px 15px}',
+  '#trx .trx-crit{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0 0 12px;padding:10px 13px;border-radius:9px;background:var(--surface-2);font-size:12px;line-height:1.55;color:var(--ink-2)}',
+  '#trx .trx-crit dt{font-weight:800;color:var(--ink);white-space:nowrap}',
+  '#trx .trx-crit dd{margin:0;min-width:0}',
+  '#trx .trx-crit dd b{color:var(--ink)}',
+  '#trx .trbar .sp{flex:1}',
+  '@media (max-width:640px){#trx .trx-tab .l{display:none} #trx .trx-tab .s{display:inline} #trx .trx-tab{padding:0 9px;gap:6px} #trx .trx-strip{padding:6px 8px 0} #trx .trx-p{padding:12px 10px} #trx .trx-crit{grid-template-columns:1fr;gap:1px} #trx .trx-crit dd{margin-bottom:5px}}',
+  '@media (max-width:420px){#trx .trx-tab svg{display:none} #trx .trx-tab{padding:0 9px;font-size:12.5px} #trx .trx-tab .ct{padding:0 6px}}'
+  ].join("\n");
+  var s=document.createElement("style"); s.id="trxStyle"; s.textContent=css; document.head.appendChild(s);
+}
 function renderTrend(){
   var D=trBuild(), box=document.getElementById("trendBox"); if(!box) return;
-  var P=(TW.periods||[]), last=P.length ? P[P.length-1] : "", endD=TW.end||"";
   if(!D.weeks){ box.innerHTML='<div class="na" style="padding:22px">3년 주간 추세를 아직 받지 않았다. PC 에서 "2 오늘 값으로 갱신" 을 돌리면 생긴다.</div>'; return; }
-  var names=Object.keys(D.items).filter(function(k){ return D.items[k].st && D.items[k].n>=3; });
-  var groups={}; names.forEach(function(k){ groups[trGroupOf(D.items[k].meta)]=1; });
-  var list=names.filter(function(k){ return !TRF.grp || trGroupOf(D.items[k].meta)===TRF.grp; });
-  var key={ soon:function(k){ var s=D.items[k].st; return s.ph===0 ? 1000-s.wk*10+Math.min(9,s.rise) : (s.rise||0); },
-            up:function(k){ var s=D.items[k].st; return s.mom==null?-9:s.mom; }, vol:function(k){ return D.items[k].tot; } }[TRF.sort];
-  list.sort(function(a,b){ return key(b)-key(a); });
-  var chip=function(on,attr,label){ return '<button type="button" class="chip'+(on?' on':'')+'" '+attr+'>'+label+'</button>'; };
-  var h='<div class="card"><h3>품목 타이밍</h3>'
-    +'<p class="note">품목마다 살 사람이 있는 키워드의 주간 검색을 더한 것 · 기준 주 '+esc(last)+' ~ '+esc(endD)+' (추세는 달에 한 번 받는다) · 선: 굵은 선이 최근 26주, 점선이 작년 같은 때부터 12주 뒤까지, 세로 금이 지금</p>'
-    +'<div class="trbar"><span class="set-k">묶음</span>'+chip(!TRF.grp,'data-g=""','전체')
-    +Object.keys(groups).sort().map(function(g){ return chip(TRF.grp===g,'data-g="'+esc(g)+'"',esc(g)); }).join("")
-    +'<span class="f-sp" style="flex:1"></span><span class="set-k">정렬</span>'
-    +chip(TRF.sort==="soon",'data-s="soon"','곧 철이 오는 순')+chip(TRF.sort==="up",'data-s="up"','오르는 순')+chip(TRF.sort==="vol",'data-s="vol"','검색 많은 순')+'</div>'
-    +'<div class="tbox"><div class="tscroll"><table class="trt"><thead><tr><th>품목</th><th>키워드</th><th>월 검색수 합</th><th>4주 전 대비</th><th>작년 대비</th><th>작년 기준 다음 정점</th><th>지금</th><th style="text-align:center">최근 26주 · 작년</th></tr></thead><tbody>';
-  list.slice(0,60).forEach(function(k){ var x=D.items[k], s=x.st;
-    h+='<tr data-item="'+esc(k)+'"><td><span class="kw">'+esc(k)+'</span><div class="sub">'+esc(String(x.meta[0]).replace("신선식품 > ","")+" > "+x.meta[1])+'</div></td>'
-      +'<td class="num">'+fmt(x.n)+'</td><td class="num"><b>'+fmt(x.tot)+'</b></td><td class="num">'+trPct(s.mom)+'</td><td class="num">'+trPct(s.yoy)+'</td>'
-      +'<td class="num">'+trSeason(s)+'</td><td><span class="pill '+TR_CLS[s.ph]+'">'+trPhase(s)+'</span></td><td style="text-align:center">'+trSpark(x.s)+'</td></tr>'; });
-  h+='</tbody></table></div></div>'+(list.length>60?'<p class="note" style="margin:8px 0 0">위 60개만 보인다 (전체 '+list.length+'개).</p>':'')+'</div>';
-  h+=wsCard();
-  /* 키워드 */
+  trStyle(); TRC=null;
+  var groups={}; Object.keys(D.items).forEach(function(k){ var x=D.items[k]; if(x.st && x.n>=3) groups[trGroupOf(x.meta)]=1; });
+  TRG=Object.keys(groups).sort(); if(TRF.grp && TRG.indexOf(TRF.grp)<0) TRF.grp="";
+  box.innerHTML=wsCard()+'<div class="card" id="trx">'+trTabs(D)+'</div>';   /* 제철 달력이 맨 위 */
+  var wc=document.getElementById("wsCard"); if(wc) wsBind(wc);
+  trBind(document.getElementById("trx"));
+}
+/* 묶음 · 월 검색수 · 살 사람으로 거른 세 목록(정렬 전). 같은 조건이면 다시 세지 않는다 */
+function trLists(D){
+  var key=TRF.grp+"|"+TRF.min+"|"+TRF.buy;
+  if(TRC && TRC.D===D && TRC.key===key) return TRC;
+  var items=Object.keys(D.items).filter(function(k){ var x=D.items[k]; return x.st && x.n>=3 && (!TRF.grp || trGroupOf(x.meta)===TRF.grp); });
   var rows=[]; for(var i in D.kw){ i=+i; if(S_tot[i]<TRF.min) continue; if(TRF.buy && !(S_ir[i]>=RULE.buyNone)) continue;
     if(TRF.grp){ var c=catRow(i); if(String(c[0]).split(" > ").pop()!==TRF.grp) continue; } rows.push(i); }
-  var kwTable=function(title, note, arr, col){
-    var t='<div class="card"><h3>'+title+'</h3><p class="note">'+note+'</p><div class="tbox"><div class="tscroll"><table class="trt"><thead><tr><th>키워드</th><th>월 검색수</th><th>4주 전 대비</th><th>작년 대비</th><th>'+col+'</th><th>구매의도</th><th>판정</th><th style="text-align:center">최근 26주 · 작년</th></tr></thead><tbody>';
-    if(!arr.length) t+='<tr><td class="empty" colspan="8">조건에 맞는 키워드가 없다.</td></tr>';
-    arr.forEach(function(i){ var s=D.kw[i], bl=buyLevel(i), v=VN[C_v[i]];
-      t+='<tr data-kw="'+i+'"><td><span class="kw">'+esc(R[i][K.KW])+'</span><div class="sub">'+esc(catLast(i)||"")+'</div></td><td class="num"><b>'+fmt(S_tot[i])+'</b></td>'
-        +'<td class="num">'+trPct(s.mom)+'</td><td class="num">'+trPct(s.yoy)+'</td><td class="num">'+trSeason(s)+'</td>'
-        +'<td><span class="pill buy'+(bl<0?"x":bl)+'">'+(bl<0?"미확인":BUY[bl])+'</span></td><td><span class="pill '+(v==="린정"?"good":v==="반린정"?"warn":"skip")+'">'+v+'</span></td>'
-        +'<td style="text-align:center">'+trSpark(trendOf(R[i][K.KW]))+'</td></tr>'; });
-    return t+'</tbody></table></div></div></div>'; };
-  var up=rows.filter(function(i){ return D.kw[i].mom!=null && D.kw[i].mom>=0.2 && D.kw[i].hold>=0.75; }).sort(function(a,b){ return D.kw[b].mom-D.kw[a].mom; }).slice(0,40);
-  var soon=rows.filter(function(i){ return D.kw[i].ph===0; }).sort(function(a,b){ return (D.kw[a].wk-D.kw[b].wk) || (D.kw[b].rise-D.kw[a].rise); }).slice(0,40);
-  var opt='<div class="trbar"><span class="set-k">월 검색수</span>'+[300,1000,5000].map(function(m){ return chip(TRF.min===m,'data-m="'+m+'"',fmt(m)+' 이상'); }).join("")
-    +chip(TRF.buy,'data-b="1"',(TRF.buy?'✓ ':'')+'살 사람 있는 것만')+'</div>';
-  h+='<div class="card" style="padding:10px 15px">'+opt+'</div>'
-    +kwTable("지금 오르는 키워드","최근 4주 평균이 그 앞 4주보다 20% 넘게 올랐고 맨 끝 주에도 꺾이지 않은 것 · 많이 오른 순 · 줄을 누르면 그 키워드로 간다", up, "작년 기준 다음 정점")
-    +kwTable("곧 철이 오는 키워드","작년과 재작년 둘 다 같은 때 이후 12주 안에 1.5배 이상으로 올랐던 것 · 정점이 가까운 순 — 그 전에 상품과 광고를 준비해 둘 키워드", soon, "작년 기준 다음 정점");
-  box.innerHTML=h;
-  box.querySelectorAll("[data-g]").forEach(function(b){ b.onclick=function(){ TRF.grp=b.dataset.g; renderTrend(); }; });
-  box.querySelectorAll("[data-s]").forEach(function(b){ b.onclick=function(){ TRF.sort=b.dataset.s; renderTrend(); }; });
-  box.querySelectorAll("[data-m]").forEach(function(b){ b.onclick=function(){ TRF.min=+b.dataset.m; renderTrend(); }; });
-  box.querySelectorAll("[data-b]").forEach(function(b){ b.onclick=function(){ TRF.buy=!TRF.buy; renderTrend(); }; });
-  box.querySelectorAll("tr[data-kw]").forEach(function(tr){ tr.onclick=function(){ pickKw(+tr.dataset.kw); }; });
-  box.querySelectorAll("tr[data-item]").forEach(function(tr){ tr.onclick=function(){ setExact(tr.dataset.item); setTab("gold"); exactFind(); window.scrollTo({top:0,behavior:"smooth"}); }; });
-  var wc=document.getElementById("wsCard"); if(wc) wsBind(wc);
+  var up=rows.filter(function(i){ return D.kw[i].mom!=null && D.kw[i].mom>=0.2 && D.kw[i].hold>=0.75; });
+  var soon=rows.filter(function(i){ return D.kw[i].ph===0; });
+  return (TRC={ D:D, key:key, items:items, up:up, soon:soon });
+}
+function trTabs(D){
+  var L=trLists(D), n={ item:L.items.length, up:L.up.length, soon:L.soon.length }, t=TRF.tab;
+  var strip='<div class="trx-strip" role="tablist" aria-label="트렌드 목록">'+TRX_T.map(function(T){ var on=T[0]===t;
+    return '<button type="button" class="trx-tab" role="tab" id="trx-t-'+T[0]+'" data-trx="'+T[0]+'" aria-selected="'+on+'" aria-controls="trx-p" tabindex="'+(on?0:-1)+'">'
+      +'<svg viewBox="0 0 16 16" aria-hidden="true">'+TRX_ICON[T[0]]+'</svg><span class="l">'+T[1]+'</span><span class="s">'+T[2]+'</span><span class="ct">'+fmt(n[T[0]])+'</span></button>'; }).join("")+'</div>';
+  return strip+'<div class="trx-p" id="trx-p" role="tabpanel" aria-labelledby="trx-t-'+t+'">'+trPanel(D, L, n[t])+'</div>';
+}
+function trPanel(D, L, total){
+  var t=TRF.tab, hs=TRF.hs[t], th=function(k,label,d0,title){ return hsTh(hs,"data-ts",k,label,d0,title); }, P=(TW.periods||[]), last=P.length ? P[P.length-1] : "", endD=TW.end||"", grp=TRF.grp ? ' · 묶음 <b>'+esc(TRF.grp)+'</b>' : '';
+  var spark='굵은 선 = 최근 26주 · 점선 = 작년 같은 때부터 12주 뒤까지 · 세로 금 = 지금 (기준 주 '+esc(last)+' ~ '+esc(endD)+' · 3년 주간 추세는 달에 한 번 받는다)';
+  var crit=function(a){ return '<dl class="trx-crit">'+a.map(function(r){ return '<dt>'+r[0]+'</dt><dd>'+r[1]+'</dd>'; }).join("")+'</dl>'; };
+  var gbar='<div class="trbar"><span class="set-k">묶음</span>'+trChip(!TRF.grp,'data-g=""','전체')
+    +TRG.map(function(g){ return trChip(TRF.grp===g,'data-g="'+esc(g)+'"',esc(g)); }).join("")+'</div>';
+  var more= total>60 ? '<p class="note" style="margin:8px 0 0">위 60개만 보인다 (전체 '+fmt(total)+'개).</p>' : '';
+  var h, list, key;
+  if(t==="item"){
+    key={ soon:function(k){ var s=D.items[k].st; return s.ph===0 ? 1000-s.wk*10+Math.min(9,s.rise) : (s.rise||0); },
+          up:function(k){ var s=D.items[k].st; return s.mom==null?-9:s.mom; }, vol:function(k){ return D.items[k].tot; } }[TRF.sort];
+    list=L.items.slice().sort(function(a,b){ return key(b)-key(a); });
+    if(hs) list=hsSort(list, function(k){ return TRH.item[hs.k](k, D); }, hs.dir);
+    h=crit([["기준","신선식품 품목마다, 살 사람이 있는 키워드의 주간 검색을 지금 월 검색수에 맞춰 더했다 (구매의도 “없음”은 빼고, 키워드 3개 이상 모인 품목만)"+grp],
+            ["보기","위 60개 · 제목을 누르면 그 칸으로 줄 세운다 (↓ · ↑ · 원래대로) · 줄을 누르면 그 품목 이름으로 황금키워드 표를 찾는다"],["선",spark]])
+      +gbar+'<div class="trbar"><span class="set-k">정렬</span>'
+      +trChip(!hs && TRF.sort==="soon",'data-s="soon"','곧 철이 오는 순')+trChip(!hs && TRF.sort==="up",'data-s="up"','오르는 순')+trChip(!hs && TRF.sort==="vol",'data-s="vol"','검색 많은 순')+'</div>'
+      +'<div class="tbox"><div class="tscroll"><table class="trt"><thead><tr>'+th("name","품목",1)+th("n","키워드",-1)+th("tot","월 검색수 합",-1)+th("mom","4주 전 대비",-1)+th("yoy","작년 대비",-1)
+      +th("pk","작년 기준 다음 정점",1,"정점까지 남은 주가 가까운 것부터 (↑)")+th("ph","지금",1,"곧 철이 온다 → 오르는 중 → 지금 한창 → 내리는 중 → 잔잔")+'<th style="text-align:center">최근 26주 · 작년</th></tr></thead><tbody>';
+    if(!list.length) h+='<tr><td class="empty" colspan="8">조건에 맞는 품목이 없다.</td></tr>';
+    list.slice(0,60).forEach(function(k){ var x=D.items[k], s=x.st;
+      h+='<tr data-item="'+esc(k)+'"><td><span class="kw">'+esc(k)+'</span><div class="sub">'+esc(String(x.meta[0]).replace("신선식품 > ","")+" > "+x.meta[1])+'</div></td>'
+        +'<td class="num">'+fmt(x.n)+'</td><td class="num"><b>'+fmt(x.tot)+'</b></td><td class="num">'+trPct(s.mom)+'</td><td class="num">'+trPct(s.yoy)+'</td>'
+        +'<td class="num">'+trSeason(s)+'</td><td><span class="pill '+TR_CLS[s.ph]+'">'+trPhase(s)+'</span></td><td style="text-align:center">'+trSpark(x.s)+'</td></tr>'; });
+    return h+'</tbody></table></div></div>'+more;
+  }
+  var K2=D.kw, up=t==="up";
+  if(up){
+    key={ mom:function(a,b){ return K2[b].mom-K2[a].mom; },
+          yoy:function(a,b){ var x=K2[a].yoy, y=K2[b].yoy; return (y==null?-9:y)-(x==null?-9:x) || K2[b].mom-K2[a].mom; },
+          vol:function(a,b){ return S_tot[b]-S_tot[a]; } }[TRF.us];
+    list=L.up.slice().sort(key);
+  } else {
+    key={ wk:function(a,b){ return (K2[a].wk-K2[b].wk) || (K2[b].rise-K2[a].rise); },
+          rise:function(a,b){ return (K2[b].rise-K2[a].rise) || (K2[a].wk-K2[b].wk); },
+          vol:function(a,b){ return S_tot[b]-S_tot[a]; } }[TRF.ss];
+    list=L.soon.slice().sort(key);
+  }
+  if(hs) list=hsSort(list, function(i){ return TRH.kw[hs.k](i, D); }, hs.dir);
+  var filt='월 검색수 <b>'+fmt(TRF.min)+'</b> 이상'+(TRF.buy?' · 살 사람 있는 것만 (구매의도 낮음 이상)':' · 구매의도 상관없이')+grp;
+  h=crit([["기준", up ? "최근 4주 평균이 그 앞 4주보다 20% 이상 올랐고, 맨 끝 주도 꺾이지 않은 키워드 (그 앞 2주 평균의 75% 이상)"
+                       : "작년과 재작년 모두 지금과 같은 때부터 12주 안에 지금의 1.5배 이상으로 올랐던 키워드 (2년치가 없으면 작년만) · 정점까지 2주 이상 남았고 요즘 꺾이지 않은 것"],
+          ["거르기",filt],["보기","위 60개 · 제목을 누르면 그 칸으로 줄 세운다 (↓ · ↑ · 원래대로) · 줄을 누르면 그 키워드 상세로 간다 (제철 카드도 함께)"],["선",spark]])
+    +gbar+'<div class="trbar"><span class="set-k">월 검색수</span>'+[300,1000,5000].map(function(m){ return trChip(TRF.min===m,'data-m="'+m+'"',fmt(m)+' 이상'); }).join("")
+    +trChip(TRF.buy,'data-b="1"',(TRF.buy?'✓ ':'')+'살 사람 있는 것만')+'</div>'
+    +'<div class="trbar"><span class="set-k">정렬</span>'
+    +(up ? trChip(!hs && TRF.us==="mom",'data-us="mom"','많이 오른 순')+trChip(!hs && TRF.us==="yoy",'data-us="yoy"','작년보다 많이 오른 순')+trChip(!hs && TRF.us==="vol",'data-us="vol"','검색 많은 순')
+         : trChip(!hs && TRF.ss==="wk",'data-ss="wk"','정점 가까운 순')+trChip(!hs && TRF.ss==="rise",'data-ss="rise"','많이 오를 순')+trChip(!hs && TRF.ss==="vol",'data-ss="vol"','검색 많은 순'))+'</div>'
+    +'<div class="tbox"><div class="tscroll"><table class="trt"><thead><tr>'+th("kw","키워드",1)+th("tot","월 검색수",-1)+th("mom","4주 전 대비",-1)+th("yoy","작년 대비",-1)
+      +th("pk","작년 기준 다음 정점",1,"정점까지 남은 주가 가까운 것부터 (↑)")+th("buy","구매의도",-1)+th("v","판정",1,"린정 → 반린정 → 패스")+'<th style="text-align:center">최근 26주 · 작년</th></tr></thead><tbody>';
+  if(!list.length) h+='<tr><td class="empty" colspan="8">조건에 맞는 키워드가 없다.</td></tr>';
+  list.slice(0,60).forEach(function(i){ var s=K2[i], bl=buyLevel(i), v=VN[C_v[i]];
+    h+='<tr data-kw="'+i+'"><td><span class="kw">'+esc(R[i][K.KW])+'</span><div class="sub">'+esc(catLast(i)||"")+'</div></td><td class="num"><b>'+fmt(S_tot[i])+'</b></td>'
+      +'<td class="num">'+trPct(s.mom)+'</td><td class="num">'+trPct(s.yoy)+'</td><td class="num">'+trSeason(s)+'</td>'
+      +'<td><span class="pill buy'+(bl<0?"x":bl)+'">'+(bl<0?"미확인":BUY[bl])+'</span></td><td><span class="pill '+(v==="린정"?"good":v==="반린정"?"warn":"skip")+'">'+v+'</span></td>'
+      +'<td style="text-align:center">'+trSpark(trendOf(R[i][K.KW]))+'</td></tr>'; });
+  return h+'</tbody></table></div></div>'+more;
+}
+function trRedraw(el){ el.innerHTML=trTabs(trBuild()); }
+function trGo(el, tab, focus){
+  if(TRF.tab!==tab){ TRF.tab=tab; trRedraw(el); }
+  if(el.getBoundingClientRect().top<0) el.scrollIntoView({block:"start"});   /* 긴 목록 아래에서 탭을 바꾸면 새 목록 맨 위로 */
+  if(focus){ var b=el.querySelector('[data-trx="'+tab+'"]'); if(b) b.focus({preventScroll:true}); }
+}
+function trBind(el){
+  if(!el) return;
+  el.onclick=function(ev){
+    var t=ev.target; if(!t || !t.closest) return; var b;
+    if((b=t.closest("[data-trx]"))){ trGo(el, b.dataset.trx, false); return; }
+    if((b=t.closest("[data-g]"))){ TRF.grp=b.dataset.g; trRedraw(el); return; }   /* 세 탭이 같이 쓰는 묶음 — 탭 카드만 다시 그린다 */
+    if((b=t.closest("th[data-ts]"))){ TRF.hs[TRF.tab]=hsNext(TRF.hs[TRF.tab], b.dataset.ts, +b.dataset.d0); trRedraw(el); return; }   /* 제목 = ↓ · ↑ · 원래대로 */
+    if((b=t.closest("[data-s]"))){ TRF.sort=b.dataset.s; TRF.hs.item=null; trRedraw(el); return; }   /* 정렬 칩을 누르면 제목 정렬은 풀린다 */
+    if((b=t.closest("[data-us]"))){ TRF.us=b.dataset.us; TRF.hs.up=null; trRedraw(el); return; }
+    if((b=t.closest("[data-ss]"))){ TRF.ss=b.dataset.ss; TRF.hs.soon=null; trRedraw(el); return; }
+    if((b=t.closest("[data-m]"))){ TRF.min=+b.dataset.m; trRedraw(el); return; }
+    if((b=t.closest("[data-b]"))){ TRF.buy=!TRF.buy; trRedraw(el); return; }
+    if((b=t.closest("tr[data-kw]"))){ pickKw(+b.dataset.kw); return; }
+    if((b=t.closest("tr[data-item]"))){ setExact(b.dataset.item); setTab("gold"); exactFind(); window.scrollTo({top:0,behavior:"smooth"}); }
+  };
+  /* 탭 띠: ← → Home End 로 옮겨 간다(고른 탭만 Tab 키로 들어온다) */
+  el.onkeydown=function(ev){
+    var b=ev.target; if(!b || !b.matches || !b.matches("[data-trx]")) return;
+    var ids=TRX_T.map(function(T){ return T[0]; }), k=ids.indexOf(b.dataset.trx), n=-1;
+    if(ev.key==="ArrowRight") n=(k+1)%ids.length; else if(ev.key==="ArrowLeft") n=(k+ids.length-1)%ids.length;
+    else if(ev.key==="Home") n=0; else if(ev.key==="End") n=ids.length-1; else return;
+    ev.preventDefault(); trGo(el, ids[n], true);
+  };
 }
 
 /* ── 검색 철 vs 도매 철 (2026-12-03 보갬 "공개 화면에 반영하고 매일 수집도 붙여줘 / 가락시장말고 다른 지역도") ──
@@ -3779,12 +3905,12 @@ function renderTrend(){
    느려지지 않게: data-wholesale.js(약 95KB)는 첫 화면이 다 그려진 뒤 쉬는 틈에(trWarm) 또는 트렌드 탭을 처음 열 때 한 번만 불러온다 — 첫 화면 · 다른 탭은 기다리지 않는다.
      곡선(16진수 글자)과 키워드 짝 셈(wsBuild)은 처음 한 번만 하고 둔다. 칩을 누르면 이 카드만 다시 그린다. 표는 60줄까지.
    12/03 저녁: 작은 곡선 칸 → 제철 달력(아래 wsCal · wsDetail). 품종은 펼칠 때만 그린다. 줄 · 품종 펼치기는 그 자리만 바꾼다. */
-var WSD=window.WHOLESALE||null, WSF={ kind:"", sort:"vol", view:"cal", open:{}, sel:-1 }, WSX=null, WSLOAD=0;   /* WSLOAD 0 아직 · 1 부르는 중 · 3 못 불러옴 */
+var WSD=window.WHOLESALE||null, WSF={ kind:"", sort:"vol", view:"cal", open:{}, sel:-1, grp:"" }, WSX=null, WSLOAD=0;   /* WSLOAD 0 아직 · 1 부르는 중 · 3 못 불러옴 */
 function wsLoad(){
   if(WSD || WSLOAD===1) return; WSLOAD=1;
   var sc=document.createElement("script"); sc.src="data-wholesale.js"; sc.charset="utf-8";
-  sc.onload=function(){ WSD=window.WHOLESALE||null; WSLOAD=WSD?0:3; WSX=null; wsRedraw(); };
-  sc.onerror=function(){ WSLOAD=3; wsRedraw(); };
+  sc.onload=function(){ WSD=window.WHOLESALE||null; WSLOAD=WSD?0:3; WSX=null; wsRedraw(); dsRedraw(); };
+  sc.onerror=function(){ WSLOAD=3; wsRedraw(); dsRedraw(); };
   document.head.appendChild(sc);
 }
 function wsRedraw(){
@@ -3833,24 +3959,27 @@ function wsTip(){
   var mk=function(tag,cls,p){ var e=document.createElement(tag); if(cls) e.className=cls; (p||el).appendChild(e); return e; };
   var th=mk("div","th"), r1=mk("div","tr"), r2=mk("div","tr");
   mk("i","lk s",r1); var v1=mk("b","",r1), n1=mk("span","",r1); mk("i","lk w",r2); var v2=mk("b","",r2), n2=mk("span","",r2);
-  mk("div","tf").textContent="그 키워드 1년 최고 = 100 · 누르면 자세히";
+  var tf=mk("div","tf"); tf.textContent="그 키워드 1년 최고 = 100 · 누르면 자세히";
   document.body.appendChild(el);
-  return (WSTIP={ el:el, th:th, v1:v1, n1:n1, v2:v2, n2:n2, key:"" });
+  return (WSTIP={ el:el, th:th, r1:r1, r2:r2, v1:v1, n1:n1, v2:v2, n2:n2, tf:tf, key:"" });
 }
 function wsHover(root, ev){
-  var tg=ev.target, T=wsTip();
+  var tg=ev.target, T=wsTip(), ds=root.id==="dsCard", get=function(i){ return ds ? DSX : WSMAP[i]; };   /* 키워드 상세 제철 카드는 그 키워드 하나(DSX) */
   var lane=tg && tg.closest ? tg.closest("[data-wt]") : null;
   if(lane && root.contains(lane)){
-    var x=WSMAP[+lane.dataset.wt];
-    if(x){ var r=lane.getBoundingClientRect(), j=Math.max(0,Math.min(51,Math.floor((ev.clientX-r.left)/r.width*52))), k=x.i+":"+j;
-      if(k!==T.key){ T.key=k; T.th.textContent=x.e.kw+" · "+wsLab(j); T.v1.textContent=x.sc[j]; T.n1.textContent="검색 · "+wsLvl(x.sc[j]); T.v2.textContent=x.e.c[j]; T.n2.textContent="도매 반입 · "+wsLvl(x.e.c[j]); }
+    var x=get(+lane.dataset.wt);
+    if(x){ var r=lane.getBoundingClientRect(), j=Math.max(0,Math.min(51,Math.floor((ev.clientX-r.left)/r.width*52))), k=(ds?"d":"")+x.i+":"+j;
+      if(k!==T.key){ T.key=k; T.th.textContent=R[x.i][K.KW]+" · "+wsLab(j);
+        T.r1.hidden=!x.sc; if(x.sc){ T.v1.textContent=x.sc[j]; T.n1.textContent="검색 · "+wsLvl(x.sc[j]); }
+        T.r2.hidden=!x.e; if(x.e){ T.v2.textContent=x.e.c[j]; T.n2.textContent="도매 반입 · "+wsLvl(x.e.c[j]); }
+        T.tf.textContent= ds ? "그 키워드 1년 최고 = 100" : "그 키워드 1년 최고 = 100 · 누르면 자세히"; }
       T.el.hidden=false; var w=T.el.offsetWidth, hh=T.el.offsetHeight, px=ev.clientX+14, py=ev.clientY+18;
       if(px+w>window.innerWidth-8) px=ev.clientX-w-14; if(py+hh>window.innerHeight-8) py=ev.clientY-hh-12;
       T.el.style.left=px+"px"; T.el.style.top=py+"px"; }
   } else if(!T.el.hidden){ T.el.hidden=true; T.key=""; }
   /* 펼친 곡선 = 십자선 + 위 줄에 그 주 값 */
   var ch=tg && tg.closest ? tg.closest("[data-wc]") : null, xh=root.querySelector(".wsd .xh"), rd=root.querySelector("[data-rd]");
-  if(ch && xh){ var y=WSMAP[+ch.dataset.wc], rc=ch.getBoundingClientRect(), q=Math.max(0,Math.min(51,Math.floor((ev.clientX-rc.left)/rc.width*52)));
+  if(ch && xh){ var y=get(+ch.dataset.wc), rc=ch.getBoundingClientRect(), q=Math.max(0,Math.min(51,Math.floor((ev.clientX-rc.left)/rc.width*52)));
     xh.hidden=false; xh.style.left=wsPct((q+.5)/52); if(rd && y) rd.textContent=wsLab(q)+" · 검색 "+y.sc[q]+" · 도매 "+y.e.c[q]; }
   else if(xh && !xh.hidden){ xh.hidden=true; if(rd) rd.textContent="높이 = 1년 최고를 100으로"; }
 }
@@ -3859,10 +3988,14 @@ function wsBind(root){
     var t=ev.target; if(!t || !t.closest) return; var b;
     if((b=t.closest("[data-wg]"))){ wsToggleFold(root,b); return; }
     if((b=t.closest("[data-wgo]"))){ pickKw(+b.dataset.wgo); return; }
+    if((b=t.closest("[data-wgrp]"))){ WSF.grp=b.dataset.wgrp; wsRedraw(); return; }
     if((b=t.closest("[data-wx]"))){ WSF.kind=b.dataset.wx; wsRedraw(); return; }
-    if((b=t.closest("[data-wsort]"))){ WSF.sort=b.dataset.wsort; wsRedraw(); return; }
+    if((b=t.closest("th[data-wh]"))){ WSF.hs=hsNext(WSF.hs, b.dataset.wh, +b.dataset.d0); wsRedraw(); return; }   /* 표 제목 = ↓ · ↑ · 원래대로 */
+    if((b=t.closest("[data-wsort]"))){ WSF.sort=b.dataset.wsort; WSF.hs=null; wsRedraw(); return; }
     if((b=t.closest("[data-wview]"))){ WSF.view=b.dataset.wview; wsRedraw(); return; }
-    if((b=t.closest("[data-wsre]"))){ WSLOAD=0; wsLoad(); wsRedraw(); return; }
+    if((b=t.closest("[data-wsre]"))){ WSLOAD=0; wsLoad(); wsRedraw(); dsRedraw(); return; }
+    if((b=t.closest("[data-wmore]"))){ var y0=b.getBoundingClientRect().top; WSF.more=b.dataset.wmore==="1"; wsRedraw();   /* 접을 때는 단추가 손 밑에 남게 */
+      if(!WSF.more){ var nb=document.querySelector("#wsCard [data-wmore]"); if(nb) window.scrollBy(0, nb.getBoundingClientRect().top-y0); } return; }
     if((b=t.closest("[data-wall]"))){ if(b.dataset.wall==="1"){ (WSC?WSC.foldable:[]).forEach(function(g){ WSF.open[g]=true; }); } else WSF.open={}; wsRedraw(); return; }
     if((b=t.closest("tr[data-kw]"))){ pickKw(+b.dataset.kw); return; }
     if((b=t.closest(".wsr[data-wsel]"))){ wsTip().el.hidden=true; wsToggleRow(root,+b.dataset.wsel); }
@@ -3900,23 +4033,27 @@ function wsSum(c){
 }
 function wsDiff(a,b){ return ((a-b+78)%52)-26; }   /* a 가 b 보다 몇 주 뒤인가 (−26~25) */
 var WS_K=[["","전체"],["same","같이 간다"],["sfirst","검색이 먼저"],["wfirst","물량이 먼저"],["apart","따로 논다"],["wonly","물량만 철"],["sonly","검색만 철"],["flat","둘 다 연중"]];
+/* 키워드 i 의 검색(3년 → 해의 주) 과 도매 e 의 짝: 정점 · 한창 · 엇갈림. sc 를 주면 그것을 쓴다 */
+function wsMake(e, i, sc){
+  sc=sc||wsFold(trendOf(R[i][K.KW])); if(!sc) return null;   /* i = BYKW[e.kw] 이면 R[i][K.KW] === e.kw */
+  var S=wsSum(sc), W=wsSum(e.c), d=wsDiff(W.pk,S.pk), kind;
+  /* 연중 = 최저가 최고의 35% 이상. 정점 차이 4~16주 = 먼저/나중, 17주 넘게 = 철이 따로 논다 */
+  if(S.flat>=0.35 && W.flat>=0.35) kind="flat";
+  else if(S.flat>=0.35) kind="wonly";
+  else if(W.flat>=0.35) kind="sonly";
+  else if(Math.abs(d)>=17) kind="apart";
+  else if(d>=4) kind="sfirst"; else if(d<=-4) kind="wfirst"; else kind="same";
+  var both = kind==="same" || kind==="sfirst" || kind==="wfirst";
+  var tail = both ? wsDiff(S.e25,W.e25) : 0, lead = both ? wsDiff(W.s25,S.s25) : 0;
+  return { e:e, i:i, sc:sc, S:S, W:W, d:d, kind:kind, tail: tail>=3&&tail<=16 ? tail : 0, lead: lead>=3&&lead<=16 ? lead : 0, also:[] };
+}
 function wsBuild(){
   if(WSX) return WSX;
   var by={}, out=[];
   (WSD&&WSD.e||[]).forEach(function(e){
     e.c=wsHex(e.c);
     var i=BYKW[e.kw]; if(i==null || !e.c || e.c.length!==52) return;
-    var sc=wsFold(trendOf(e.kw)); if(!sc) return;
-    var S=wsSum(sc), W=wsSum(e.c), d=wsDiff(W.pk,S.pk), kind;
-    /* 연중 = 최저가 최고의 35% 이상. 정점 차이 4~16주 = 먼저/나중, 17주 넘게 = 철이 따로 논다 */
-    if(S.flat>=0.35 && W.flat>=0.35) kind="flat";
-    else if(S.flat>=0.35) kind="wonly";
-    else if(W.flat>=0.35) kind="sonly";
-    else if(Math.abs(d)>=17) kind="apart";
-    else if(d>=4) kind="sfirst"; else if(d<=-4) kind="wfirst"; else kind="same";
-    var both = kind==="same" || kind==="sfirst" || kind==="wfirst";
-    var tail = both ? wsDiff(S.e25,W.e25) : 0, lead = both ? wsDiff(W.s25,S.s25) : 0;
-    var x={ e:e, i:i, sc:sc, S:S, W:W, d:d, kind:kind, tail: tail>=3&&tail<=16 ? tail : 0, lead: lead>=3&&lead<=16 ? lead : 0, also:[] };
+    var x=wsMake(e, i); if(!x) return;
     /* 같은 도매 이름에 키워드가 여럿이면(설향 · 설향딸기) 검색이 많은 쪽 하나만 줄로 두고 나머지는 이름만 */
     var k=e.w, o=by[k];
     if(!o){ by[k]=x; out.push(x); }
@@ -4064,8 +4201,24 @@ function wsStyle(){
   '#wsTip .tr b{min-width:24px;text-align:right;font-variant-numeric:tabular-nums}',
   '#wsTip .tr span{color:var(--ink-2)}',
   '#wsTip .tf{font-size:10.5px;color:var(--ink-3);margin-top:3px}',
-  '@media (max-width:820px){#wsCard{--ws-lab:138px;--ws-pr:10px;padding:14px 12px} #wsCard .wsc-scroll{overflow-x:auto;border-radius:12px} #wsCard .wsc{min-width:760px} #wsCard .wsc-ax{position:static} #wsCard .wsc-ax .l{position:sticky;left:0;z-index:2;background:var(--surface);flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;padding:6px 10px} #wsCard .wsr-l{position:sticky;left:0;z-index:3;background:var(--surface);padding:8px 8px 8px 10px} #wsCard .wsr.sel .wsr-l{background:color-mix(in srgb,var(--brand) 9%,var(--surface))} #wsCard .wsr.c .wsr-l{padding-left:22px} #wsCard .wsr.c .wsr-l::before{left:11px} #wsCard .wsk{margin-left:0} #wsCard .wsr-l .sub{white-space:normal} #wsCard .wsd-k{position:sticky;left:0;background:var(--surface-2);z-index:1}}'
-  ].join("\n");
+  /* 12/03 밤: 달력은 처음 12품목만 · 키워드 상세의 제철 카드(#dsCard)도 같은 모양을 쓴다 */
+  '#wsCard .wsc-more{display:block;width:100%;font:inherit;font-size:12.5px;font-weight:700;color:var(--brand);background:var(--surface-2);border:0;border-top:1px solid var(--line);border-radius:0 0 12px 12px;padding:10px;cursor:pointer}',
+  '#wsCard .wsc-more:hover{background:var(--surface-3)}',
+  '#dsCard{margin-bottom:13px}',
+  '#dsCard .wsc-top{margin-bottom:10px}',
+  '#dsCard .wsc-box{margin-top:0}',
+  '#dsCard .wsr.hd .wsr-t{min-height:9px}',
+  '#dsCard .wsd{border-radius:0 0 12px 12px}',
+  '#dsCard .wsd-k .big{font-size:16px}',
+  '#dsCard .wsd-k dd .dim{margin-left:4px}',
+  '#dsCard .wsd-k .via{margin-top:10px}',
+  '#dsCard .ds-warn{color:var(--ink-2)}',
+  '#dsCard .ds-mini{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;padding:11px 16px 12px;border-top:1px solid var(--line);background:var(--surface-2);border-radius:0 0 12px 12px;font-size:12.5px;color:var(--ink-2);line-height:1.5}',
+  '#dsCard .ds-mini>span{display:inline-flex;align-items:center;gap:6px;min-width:0}',
+  '#dsCard .ds-mini b{color:var(--ink);font-variant-numeric:tabular-nums}',
+  '#dsCard .ds-mini .why{color:var(--ink-3);font-size:12px;flex:1 1 260px}',
+  '@media (max-width:820px){#wsCard{--ws-lab:138px;--ws-pr:10px;padding:14px 12px} #wsCard .wsc-scroll{overflow-x:auto;border-radius:12px} #wsCard .wsc{min-width:760px} #wsCard .wsc-ax{position:relative} #wsCard .wsc-ax .l{position:sticky;left:0;z-index:2;background:var(--surface);flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;padding:6px 10px} #wsCard .wsr-l{position:sticky;left:0;z-index:3;background:var(--surface);padding:8px 8px 8px 10px} #wsCard .wsr.sel .wsr-l{background:color-mix(in srgb,var(--brand) 9%,var(--surface))} #wsCard .wsr.c .wsr-l{padding-left:22px} #wsCard .wsr.c .wsr-l::before{left:11px} #wsCard .wsk{margin-left:0} #wsCard .wsr-l .sub{white-space:normal} #wsCard .wsd-k{position:sticky;left:0;background:var(--surface-2);z-index:1}}'
+  ].join("\n").replace(/#wsCard/g, ":is(#wsCard,#dsCard)");   /* 같은 모양을 두 카드에. :is 는 id 세기(우선순위)가 그대로다 */
   var s=document.createElement("style"); s.id="wsStyle"; s.textContent=css; document.head.appendChild(s);
 }
 /* 띠 하나: 25% 이상 = 옅은 칸, 50% 이상 = 진한 칸. 해 끝에서 이어지면(12월 → 1월) 그쪽 끝은 각지게 둔다 */
@@ -4088,7 +4241,14 @@ function wsRow(x, cls, fold, tday, gc){
     +(on ? wsDetail(x, tday) : '');
 }
 /* 줄을 누르면 펼쳐지는 상자: 왼쪽 숫자 · 오른쪽 큰 곡선(위 달력과 같은 가로 눈금) · 아래 네 칸 */
-function wsDetail(x, tday){
+/* 다음 한창: 지금 한창이면 언제까지, 아니면 몇 주 뒤부터. 철이 두 번이면 가까운 쪽 */
+function wsNext(c, tw, T){
+  if(T.flat>=0.35) return '<span class="dim">1년 내내</span>';
+  var k;
+  if(c[tw]>=50){ for(k=1;k<52 && c[(tw+k)%52]>=50;k++); return '<b>지금</b> · '+wsLab((tw+k-1)%52)+'까지'; }
+  for(k=1;k<52 && c[(tw+k)%52]<50;k++); return '<b>'+k+'주 뒤</b> · '+wsLab((tw+k)%52)+'부터';
+}
+function wsDetail(x, tday, ds){
   var e=x.e, n=e.n, M=WSD.meta, now=wsWoy(new Date(M.lastWeek+"T00:00:00Z")), many=M.markets>1, S=x.S, W=x.W;
   var X=function(j){ return ((j+.5)*10).toFixed(1); }, Y=function(v){ return (100-v*0.96).toFixed(2); };
   var path=function(a){ return a.map(function(v,j){ return (j?"L":"M")+X(j)+" "+Y(v); }).join(""); };
@@ -4111,13 +4271,22 @@ function wsDetail(x, tday){
   var ly = n.r>0 && n.ly>0 ? '작년 같은 때보다 '+pctArrow((n.r/n.ly-1)*100) : n.ly>0 ? '작년 같은 때는 '+wsTon(n.ly) : n.r>0 ? '작년 같은 때는 거래 없음' : '작년 같은 때도 거래 없음';
   var pc = n.rp ? '<div class="r"><span class="nm">kg값</span><b>'+fmt(n.rp)+'원</b><span class="dim">'+(n.lyp ? '작년 '+fmt(n.lyp)+'원 · '+pctArrow((n.rp/n.lyp-1)*100) : '작년 없음')+'</span></div>' : '<div class="r"><span class="nm">kg값</span><span class="dim">최근 4주 거래 없음</span></div>';
   var shr=function(arr){ return '<div class="shr">'+arr.map(function(p){ return '<span class="nm">'+esc(p[0])+'</span><span class="b"><i style="width:'+Math.min(100,p[1])+'%"></i></span><span class="v">'+p[1]+'%</span>'; }).join('')+'</div>'; };
-  return '<div class="wsd" data-wsd="'+x.i+'">'
-    +'<div class="wsd-top"><div class="wsd-k"><div class="big">'+esc(e.kw)+'</div>'
+  /* 키워드 상세의 제철 카드(ds): 왼쪽은 키워드 숫자(위 판정 카드에 이미 있다) 대신 오늘의 자리와 다음 한창 */
+  var tw=Math.min(51, Math.floor(tday/7));
+  var left = ds
+    ? '<div class="wsd-k"><div class="big">오늘 '+wsLab(tw)+'</div><div class="sub">3년 평균 곡선에서 오늘의 자리</div>'
+      +'<dl><dt>검색</dt><dd><b>'+wsLvl(x.sc[tw])+'</b><span class="dim">'+x.sc[tw]+'</span></dd>'
+      +'<dt>도매 반입</dt><dd><b>'+wsLvl(e.c[tw])+'</b><span class="dim">'+e.c[tw]+'</span></dd>'
+      +'<dt>검색 한창</dt><dd>'+wsNext(x.sc,tw,S)+'</dd><dt>도매 한창</dt><dd>'+wsNext(e.c,tw,W)+'</dd></dl>'
+      +'<div class="sub via">도매 이름 '+esc(e.w)+(ds.via?'<br>키워드에 든 「'+esc(ds.via)+'」로 맞췄다':'')+'</div></div>'
+    : '<div class="wsd-k"><div class="big">'+esc(e.kw)+'</div>'
     +'<div class="sub">도매 이름 '+esc(e.w)+(x.also.length?'<br>같은 도매로 본 키워드: '+esc(x.also.slice(0,4).join(", ")):'')+'</div>'
     +'<dl><dt>월 검색수</dt><dd><b>'+fmt(S_tot[x.i])+'</b></dd>'
     +'<dt>구매의도</dt><dd><span class="pill mini buy'+(bl<0?"x":bl)+'">'+(bl<0?"미확인":BUY[bl])+'</span></dd>'
     +'<dt>'+(many?'전국 ':'')+'도매</dt><dd>연 <b>'+fmt(e.y)+'톤</b></dd></dl>'
-    +'<button type="button" class="go" data-wgo="'+x.i+'">키워드 상세 보기 →</button></div>'
+    +'<button type="button" class="go" data-wgo="'+x.i+'">키워드 상세 보기 →</button></div>';
+  return '<div class="wsd" data-wsd="'+x.i+'">'
+    +'<div class="wsd-top">'+left
     +'<div class="wsd-r"><div class="wsd-leg"><span><i class="lk s"></i>검색 · 정점 '+wsLab(S.pk)+'</span><span><i class="lk w"></i>도매 반입 · 정점 '+wsLab(W.pk)+'</span>'
     +'<span class="wsd-read" data-rd="'+x.i+'">높이 = 1년 최고를 100으로</span></div>'
     +'<div class="wsd-ch" data-wc="'+x.i+'">'+svg+dot(W.pk,e.c,"w")+dot(S.pk,x.sc,"s")+'<i class="xh" hidden></i></div>'
@@ -4138,10 +4307,10 @@ function wsCal(list, tday){
   var G={}, order=[];
   list.forEach(function(x){ var g=wsGroup(x.e), o=G[g]; if(!o){ o=G[g]={ g:g, head:null, rows:[] }; order.push(o); }
     if(!o.head && x.e.k==="m") o.head=x; else o.rows.push(x); });
+  /* 12/03 밤(보갬 "트렌드 스크롤이 너무 길다"): 처음엔 위 12품목만. 아래 단추로 나머지를 편다 */
+  var all=order.length, rest=WSF.more ? 0 : Math.max(0, all-WS_LIM); if(rest) order=order.slice(0, WS_LIM);
   var foldable=order.filter(function(o){ return o.head && o.rows.length; }), allOpen=foldable.length && foldable.every(function(o){ return WSF.open[o.g]; });
-  var cm=0; WS_MD.forEach(function(d,m){ if(m<12 && tday>=d) cm=m; });
-  var lab=WS_MD.slice(0,12).map(function(d,m){ return '<span class="mlab'+(m===cm?' cur':'')+'" style="left:'+wsPct(((d+WS_MD[m+1])/2)/364)+'">'+(m+1)+'월</span>'; }).join("");
-  var bg=WS_MD.slice(0,12).map(function(d,m){ return '<i class="'+(m%2?'alt':'')+'" style="left:'+wsPct(d/364)+';width:'+wsPct((WS_MD[m+1]-d)/364)+'"></i>'; }).join("");
+  var M2=wsMonths(tday), lab=M2.lab, bg=M2.bg;
   var chev='<svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.2 5 6.8 8.5 3.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var h='';
   order.forEach(function(o){
@@ -4158,17 +4327,31 @@ function wsCal(list, tday){
   WSC={ tday:tday, groups:G, foldable:foldable.map(function(o){ return o.g; }) };
   var kws=list.length;
   return '<div class="wsc-box"><div class="wsc-scroll"><div class="wsc">'
-    +'<div class="wsc-ax"><div class="l"><span><b>품목 '+order.length+'</b> · 키워드 '+kws+'</span>'
+    +'<div class="wsc-ax"><div class="l"><span><b>품목 '+all+'</b> · 키워드 '+kws+'</span>'
     +(!WSF.kind && foldable.length ? '<button type="button" data-wall="'+(allOpen?0:1)+'">'+(allOpen?'모두 접기':'품종 모두 펼치기')+'</button>' : '')+'</div>'
     +'<div class="t">'+lab+'<span class="tdy-tag" style="left:'+wsPct((tday+.5)/364)+'">오늘</span></div></div>'
     +'<div class="wsc-bg">'+bg+'</div>'
     +'<div class="wsc-rows">'+(h||'<div class="wsc-empty">조건에 맞는 품목이 없다.</div>')+'</div>'
-    +'</div></div></div>';
+    +'</div></div>'
+    +(rest ? '<button type="button" class="wsc-more" data-wmore="1">품목 '+rest+'개 더 보기 ↓</button>'
+      : WSF.more && all>WS_LIM ? '<button type="button" class="wsc-more" data-wmore="0">처음 '+WS_LIM+'품목만 보기 ↑</button>' : '')
+    +'</div>';
+}
+/* 달 이름(오늘이 든 달은 진하게) · 달마다 바탕 줄 — 달력과 키워드 상세 제철 카드가 같이 쓴다 */
+var WS_LIM=12;
+function wsMonths(tday){
+  var cm=0; WS_MD.forEach(function(d,m){ if(m<12 && tday>=d) cm=m; });
+  return { lab: WS_MD.slice(0,12).map(function(d,m){ return '<span class="mlab'+(m===cm?' cur':'')+'" style="left:'+wsPct(((d+WS_MD[m+1])/2)/364)+'">'+(m+1)+'월</span>'; }).join(""),
+           bg: WS_MD.slice(0,12).map(function(d,m){ return '<i class="'+(m%2?'alt':'')+'" style="left:'+wsPct(d/364)+';width:'+wsPct((WS_MD[m+1]-d)/364)+'"></i>'; }).join("") };
 }
 /* 표로 보기 — 예전 표에서 곡선 칸만 뺐다 */
 function wsTable(list, now, many){
   var KC={ same:"good", sfirst:"warn", wfirst:"warn", apart:"warn", wonly:"warn", sonly:"warn", flat:"skip" };
-  var h='<div class="tbox" style="margin-top:12px"><div class="tscroll"><table class="trt"><thead><tr><th>키워드</th><th>월 검색수</th><th>검색 한창</th><th>도매 반입 한창</th><th>엇갈림</th><th>지금 도매 반입</th><th>kg값 (최근 4주)</th><th>주요 산지</th></tr></thead><tbody>';
+  var th=function(k,label,d0,title){ return hsTh(WSF.hs,"data-wh",k,label,d0,title); };   /* 제목 눌러 정렬(table-sort.js) */
+  var h='<div class="tbox" style="margin-top:12px"><div class="tscroll"><table class="trt"><thead><tr>'+th("kw","키워드",1)+th("tot","월 검색수",-1)
+    +th("sb","검색 한창",1,"한창이 시작하는 달이 이른 것부터 (↑) · 1년 내내는 맨 아래")+th("wb","도매 반입 한창",1,"한창이 시작하는 달이 이른 것부터 (↑) · 1년 내내는 맨 아래")
+    +th("kind","엇갈림",1,"같이 간다 → 검색이 먼저 → 물량이 먼저 → 따로 논다 → 물량만 철 → 검색만 철 → 둘 다 연중")+th("now","지금 도매 반입",-1,"최근 4주 반입 물량이 많은 것부터 (↓)")
+    +th("price","kg값 (최근 4주)",-1)+th("org","주요 산지",1)+'</tr></thead><tbody>';
   if(!list.length) h+='<tr><td class="empty" colspan="8">조건에 맞는 품목이 없다.</td></tr>';
   list.slice(0,60).forEach(function(x){ var e=x.e, n=e.n, a=e.c[now], b=e.c[(now+4)%52];
     var ph = a<10 ? ['철 아님','skip'] : a>=50 ? (b<a*0.8 ? ['한창 · 내리막','good'] : ['한창','good']) : (b>a ? ['들어오는 중','warn'] : ['끝물','skip']);
@@ -4197,8 +4380,11 @@ function wsCard(){
   var all=wsBuild(), M=WSD.meta, now=wsWoy(new Date(M.lastWeek+"T00:00:00Z")), tday=wsDay(), tw=Math.min(51, Math.floor(tday/7));
   var many=M.markets>1, where= many ? '전국 공영도매시장 '+M.markets+'곳' : ((M.names&&M.names[0])||'도매시장');
   /* 품목 타이밍과 같은 기준: 구매의도가 "살 사람 없음" 으로 나온 키워드는 뺀다 (멜론 = 음악 앱, 당근 = 중고 거래 앱이 검색 대부분) */
-  var rows=all.filter(function(x){ if(TRF.grp){ var c=catRow(x.i); if(String(c[0]).split(" > ").pop()!==TRF.grp) return false; }
-    if(S_ir[x.i]>=0 && S_ir[x.i]<RULE.buyNone) return false; return S_tot[x.i]>=100; });
+  /* 묶음(과일 · 채소 …)은 달력 카드 안에서 따로 고른다 — 12/03 밤 보갬 "제철 달력은 트렌드 맨 위로" (전에는 맨 위 묶음 줄이 달력과 탭에 함께 걸렸다) */
+  var base=all.filter(function(x){ if(S_ir[x.i]>=0 && S_ir[x.i]<RULE.buyNone) return false; return S_tot[x.i]>=100; });
+  var gc={}, gi={}; base.forEach(function(x){ var g=gi[x.i]=String(catRow(x.i)[0]).split(" > ").pop(); gc[g]=(gc[g]||0)+1; });
+  if(WSF.grp && !gc[WSF.grp]) WSF.grp="";
+  var rows=WSF.grp ? base.filter(function(x){ return gi[x.i]===WSF.grp; }) : base;
   var cnt={}; rows.forEach(function(x){ cnt[x.kind]=(cnt[x.kind]||0)+1; });
   var list=rows.filter(function(x){ return !WSF.kind || x.kind===WSF.kind; });
   /* 검색 순은 "구매로 이어지는 검색" (검색수 × 구매의도, 모르면 검색수) — 시장 지도의 수요와 같은 셈
@@ -4207,27 +4393,111 @@ function wsCard(){
   var soon=function(x){ var W=x.W; if(W.flat>=0.35) return -1e10+eff(x); return (wsIn(tw,W.s50,W.e50) ? 100 : -((W.s50-tw+52)%52))*1e8+Math.min(eff(x),99999999); };
   var key={ vol:eff, soon:soon, ton:function(x){ return x.e.y; }, gap:function(x){ return Math.abs(x.d)*1000+Math.max(x.tail,0); } }[WSF.sort]||eff;
   list.sort(function(a,b){ return key(b)-key(a); });
-  var chip=function(on,attr,label){ return '<button type="button" class="chip'+(on?' on':'')+'" '+attr+'>'+label+'</button>'; };
+  if(WSF.hs && WSF.view==="tbl"){ var KO=WS_K.map(function(k){ return k[0]; }), hf={ kw:function(x){ return x.e.kw; }, tot:function(x){ return S_tot[x.i]; },
+      sb:function(x){ return x.S.flat>=0.35 ? null : x.S.s50; }, wb:function(x){ return x.W.flat>=0.35 ? null : x.W.s50; },
+      kind:function(x){ return KO.indexOf(x.kind)*1000+Math.abs(x.d||0); }, now:function(x){ return x.e.n.r>0 ? x.e.n.r : null; },
+      price:function(x){ return x.e.n.rp>0 ? x.e.n.rp : null; }, org:function(x){ return x.e.p && x.e.p.length ? String(x.e.p[0][0]) : null; } }[WSF.hs.k];
+    if(hf) list=hsSort(list, hf, WSF.hs.dir); }
+  var chip=function(on,attr,label){ return '<button type="button" class="chip'+(on?' on':'')+'" '+attr+'>'+label+'</button>'; }, ths=!!WSF.hs && WSF.view==="tbl";
   var h='<div class="card" id="wsCard">'
     +'<div class="wsc-top"><div class="wsc-title"><h3>제철 달력 · 검색 철 vs 도매 철<small title="'+esc((M.names||[]).join(" · "))+'">'+esc(where)+'</small></h3>'
     +'<p class="note">키워드마다 3년 주간 검색과 '+esc(where)+' 반입 물량(kg)을 해마다 그해 최고로 맞춰 1월~12월에 접었다 · 도매 '+esc(M.from)+' ~ '+esc(M.to)
     +(many && M.total>M.markets ? ' · 전국 '+M.total+'곳 중 빠짐없이 받은 '+M.markets+'곳만 합쳤다' : '')+' · 줄을 누르면 큰 곡선과 숫자가 펼쳐진다</p></div>'
     +'<div class="wsc-key" aria-label="범례"><span><i class="kb s"><b></b><b></b></i>검색 (위 띠)</span><span><i class="kb w"><b></b><b></b></i>도매 반입 (아래 띠)</span>'
     +'<span>진한 칸 한창 · 옅은 칸 철 시작·끝물</span><span><i class="kp"></i>정점</span><span><i class="kt"></i>오늘</span></div></div>'
+    +'<div class="wsc-bar"><span class="set-k">묶음</span>'+chip(!WSF.grp,'data-wgrp=""','전체 '+base.length)
+    +Object.keys(gc).sort(function(a,b){ return gc[b]-gc[a] || (a<b?-1:1); }).map(function(g){ return chip(WSF.grp===g,'data-wgrp="'+esc(g)+'"',esc(g)+' '+gc[g]); }).join("")+'</div>'
     +'<div class="wsc-bar"><span class="set-k">엇갈림</span>'
     +WS_K.map(function(k){ var n=k[0]?(cnt[k[0]]||0):rows.length; return chip(WSF.kind===k[0],'data-wx="'+k[0]+'"',k[1]+' '+n); }).join("")+'</div>'
     +'<div class="wsc-bar"><span class="set-k">정렬</span>'
-    +chip(WSF.sort==="vol",'data-wsort="vol"','구매로 이어지는 검색 순')+chip(WSF.sort==="soon",'data-wsort="soon"','도매 철 오는 순')+chip(WSF.sort==="ton",'data-wsort="ton"','도매 물량 순')+chip(WSF.sort==="gap",'data-wsort="gap"','많이 엇갈린 순')
+    +chip(!ths && WSF.sort==="vol",'data-wsort="vol"','구매로 이어지는 검색 순')+chip(!ths && WSF.sort==="soon",'data-wsort="soon"','도매 철 오는 순')+chip(!ths && WSF.sort==="ton",'data-wsort="ton"','도매 물량 순')+chip(!ths && WSF.sort==="gap",'data-wsort="gap"','많이 엇갈린 순')
     +'<span class="sp"></span><span class="seg2" role="group" aria-label="보기"><button type="button" data-wview="cal" aria-pressed="'+(WSF.view!=="tbl")+'">달력</button><button type="button" data-wview="tbl" aria-pressed="'+(WSF.view==="tbl")+'">표</button></span></div>'
     +(WSF.view==="tbl" ? wsTable(list, now, many) : wsCal(list, tday));
   return h+'<p class="note" style="margin:10px 0 0">도매 자료는 1주에 한 번 새로 받는다 · 지금 도매(최근 4주 · kg값)는 '+esc(M.lastWeek)+' 주(월~일)까지 · 품목 전체(사과 · 망고 …)에는 수입도 들어 있다 · 산지는 출하 주소라 서울 ○○구(유통인 주소)는 뺐다 · "한창 · 들어오는 중 · 끝물"은 3년 평균 곡선에서 그 주의 자리다'
     +(many?' · 합친 시장: '+esc((M.names||[]).join(" · ")):'')+'</p></div>';
 }
+/* ── 키워드 상세의 제철 카드 (12/03 밤 보갬: "키워드를 검색하면 키워드 상세에 해당 키워드의 제철 달력 · 검색 철 vs 도매 철을 종합 차트 위에") ──
+   트렌드 탭 제철 달력과 같은 셈 · 같은 모양(위 띠 = 검색, 아래 띠 = 도매 반입) · 펼친 상자(큰 곡선 · 네 칸)를 그 키워드 하나로 늘 펼쳐 둔다.
+   도매 짝 찾기:
+     1) 키워드 이름이 도매 자료 이름과 같다(띄어쓰기 무시) → 그것
+     2) 신선식품 키워드면 키워드 안에 든 도매 이름 중 가장 긴 것. 단 그 이름의 품목이 키워드의 품목과 같아야 한다
+        (설향딸기2kg → 설향딸기 · 감자전 → 감자 · 한 글자 이름(무 · 배)은 키워드의 품목이 바로 그것일 때만 — 단무지 → 무 는 안 한다)
+     3) 없으면 검색 철만(도매 자료가 없다고 적는다). 3년 검색 추세가 없으면 도매 철만. 둘 다 없으면 카드를 숨긴다.
+   빠르게: 키워드 하나라 셈은 1ms 안쪽. 도매 자료가 아직이면 받는 대로 이 카드만 다시 그린다(wsLoad → dsRedraw). */
+var DSX=null, WSE=null;
+function wsIdx(){
+  if(WSE && WSE.d===WSD) return WSE.m;
+  var m=Object.create(null); (WSD&&WSD.e||[]).forEach(function(e){ var k=String(e.kw).replace(/\s+/g,"").toLowerCase(); if(!(k in m)) m[k]=e; });
+  WSE={ d:WSD, m:m }; return m;
+}
+function wsG(e){ return wsGroup(e).trim(); }
+function dsFind(i){
+  var kw=R[i][K.KW], nk=String(kw).replace(/\s+/g,"").toLowerCase(), sc=wsFold(trendOf(kw)), e=null, via="";
+  if(WSD && WSD.e){
+    if(!WSX) wsBuild();   /* 곡선 글자를 숫자로 풀어 둔다(처음 한 번) */
+    var E=wsIdx(); e=E[nk]||null;
+    if(!e && String(catRow(i)[0]).indexOf("신선식품")===0){
+      var it=relInfo(nk).item, g= it ? (E[it] ? wsG(E[it]) : it) : "";
+      if(g){ var best=""; for(var k in E){ if((k.length>=2 || k===it) && k.length>best.length && nk.indexOf(k)>=0 && wsG(E[k])===g) best=k; }
+        if(best){ e=E[best]; via=E[best].kw; } }
+    }
+    if(e && (!e.c || e.c.length!==52)) e=null;
+  }
+  if(sc && e) return WSMAP[i] && WSMAP[i].e===e ? WSMAP[i] : (function(x){ x.via=via; return x; })(wsMake(e, i, sc));
+  if(sc) return { i:i, sc:sc, S:wsSum(sc), e:null, also:[] };
+  if(e) return { i:i, sc:null, e:e, W:wsSum(e.c), also:[], via:via };
+  return null;
+}
+function dsHtml(x, tday){
+  var M=WSD&&WSD.meta, many=M&&M.markets>1, where=M ? (many ? '전국 공영도매시장 '+M.markets+'곳' : ((M.names&&M.names[0])||'도매시장')) : '';
+  var tw=Math.min(51, Math.floor(tday/7)), both=!!(x.sc && x.e), bl=buyLevel(x.i), kw=R[x.i][K.KW], M2=wsMonths(tday);
+  var key=(x.sc?'<span><i class="kb s"><b></b><b></b></i>검색'+(both?' (위 띠)':'')+'</span>':'')+(x.e?'<span><i class="kb w"><b></b><b></b></i>도매 반입'+(both?' (아래 띠)':'')+'</span>':'')
+    +'<span>진한 칸 한창 · 옅은 칸 철 시작·끝물</span><span><i class="kp"></i>정점</span><span><i class="kt"></i>오늘</span>';
+  var sub=[]; if(x.sc) sub.push('검색 월 '+fmt(S_tot[x.i])); if(x.e) sub.push('도매 연 '+fmt(x.e.y)+'톤');
+  var lanes=(x.sc?wsLane(x.sc,"s",x.S.pk):'')+(x.e?wsLane(x.e.c,"w",x.W.pk):'');
+  var h='<div class="wsc-top"><div class="wsc-title"><h3>'+(x.e?'제철 · 검색 철 vs 도매 철':'제철 · 검색 철')+(x.e?'<small>'+esc(where)+'</small>':'')+'</h3>'
+    +'<p class="note">3년 주간 검색'+(x.e?'과 '+esc(where)+' 반입 물량(kg)':'')+'을 해마다 그해 최고로 맞춰 1월~12월에 접었다 · 트렌드 탭 제철 달력과 같은 셈'
+    +(x.sc && bl===0 ? ' · <b class="ds-warn">구매의도 없음 — 검색 대부분이 사려는 사람이 아니라 검색 철은 참고만</b>' : '')+'</p></div>'
+    +'<div class="wsc-key" aria-label="범례">'+key+'</div></div>'
+    +'<div class="wsc-box"><div class="wsc-scroll"><div class="wsc">'
+    +'<div class="wsc-ax"><div class="l"><span>'+(both?'위 <b>검색</b> · 아래 <b>도매 반입</b>':x.sc?'<b>검색</b>만':'<b>도매 반입</b>만')+'</span></div>'
+    +'<div class="t">'+M2.lab+'<span class="tdy-tag" style="left:'+wsPct((tday+.5)/364)+'">오늘</span></div></div>'
+    +'<div class="wsc-bg">'+M2.bg+'</div>'
+    +'<div class="wsc-rows"><div class="wsr hd"><div class="wsr-l"><div class="wsr-n"><span class="kw">'+esc(kw)+'</span>'+(both?'<span class="pill mini wsk">'+WS_KL[x.kind]+'</span>':'')+'</div>'
+    +'<div class="sub">'+sub.join(' · ')+'</div></div>'
+    +'<div class="wsr-t" data-wt="'+x.i+'">'+lanes+'<i class="tdy" style="left:'+wsPct((tday+.5)/364)+'"></i></div></div>'
+    +(both ? wsDetail(x, tday, { via:x.via||"" }) : '')
+    +'</div></div></div>'+(both ? '' : dsMini(x, tw))+'</div>';
+  return h;
+}
+/* 띠가 하나뿐일 때는 한 줄로: 한창 · 정점 · 오늘 · 왜 하나뿐인지 (휴대폰에서도 옆으로 밀지 않게 달력 밖에 둔다) */
+function dsMini(x, tw){
+  var c=x.sc||x.e.c, T=x.sc?x.S:x.W, nm=x.sc?'검색':'도매 반입', cls=x.sc?'s':'w', flat=T.flat>=0.35;
+  var why= x.sc
+    ? (!WSD ? (WSLOAD===3 ? '도매 자료(data-wholesale.js)를 못 불러왔다 <button type="button" class="chip" data-wsre="1">다시 불러오기</button>' : '도매 자료를 불러오는 중…')
+      : String(catRow(x.i)[0]).indexOf("신선식품")===0 ? '도매 자료(과일 · 채소 위주 '+fmt(WSD.e.length)+'개 이름)에 이 품목이 없어 검색 철만 보인다'
+      : '신선식품 키워드가 아니라 도매 자료와 짝짓지 않았다')
+    : '3년 주간 검색 추세가 없어 도매 철만 보인다 · 도매 이름 '+esc(x.e.w)+(x.via?' (키워드에 든 「'+esc(x.via)+'」로 맞췄다)':'');
+  return '<div class="ds-mini"><span><i class="lk '+cls+'"></i>'+nm+' 한창 <b>'+(flat?'1년 내내':wsLab(T.s50)+' ~ '+wsLab(T.e50))+'</b></span>'
+    +(flat?'':'<span>정점 <b>'+wsLab(T.pk)+'</b></span>')
+    +'<span>오늘('+wsLab(tw)+') <b>'+wsLvl(c[tw])+'</b>'+(flat?'':' · '+wsNext(c,tw,T))+'</span>'
+    +'<span class="why">'+why+'</span></div>';
+}
+function dsRender(){
+  var host=document.getElementById("dsCard");
+  if(!host){ var cb=document.querySelector("#panel-detail > .card.cb"); if(!cb) return;
+    host=document.createElement("div"); host.className="card"; host.id="dsCard"; cb.parentNode.insertBefore(host, cb); wsBind(host); }
+  wsStyle(); if(!WSD && WSLOAD===0) wsLoad();
+  var x=DSX=dsFind(CUR);
+  if(!x){ host.hidden=true; host.innerHTML=""; return; }
+  host.innerHTML=dsHtml(x, wsDay()); host.hidden=false;
+}
+function dsRedraw(){ if(TAB==="detail" && !NOSEL && document.getElementById("dsCard")) dsRender(); }
 
 /* ── 시장 지도 ──
    네이버 끝 칸(사과 · 갈치 · 소고기 …)마다 화면 키워드를 모아 수요와 광고 형편을 한 줄로.
    "어느 품목이 지금 할 만한가" 를 키워드를 알기 전에 품목 단위로 본다. 판정 · 손익분기는 위 판매 설정을 따른다. */
-var MPF={ grp:"", sort:"score", dir:-1 };
+var MPF={ grp:"", sort:"score", dir:-1, hs:null };
 function mapBuild(){
   var L={}, D=trBuild();
   for(var i=0;i<N;i++){
@@ -4261,24 +4531,28 @@ function mapBuild(){
   });
   return out;
 }
-function renderMap(){
+function renderMap(reuse){
   var box=document.getElementById("mapBox"); if(!box) return;
-  var all=mapBuild(), groups={}; all.forEach(function(x){ groups[x.parent.split(" > ").pop()]=1; });
+  var all= reuse && MPC && MPC.v===MPV ? MPC.all : (MPC={ v:MPV, all:mapBuild() }).all, groups={}; all.forEach(function(x){ groups[x.parent.split(" > ").pop()]=1; });
   var list=all.filter(function(x){ return !MPF.grp || x.parent.split(" > ").pop()===MPF.grp; });
   var val={ score:function(x){ return x.score; }, tot:function(x){ return x.tot; }, ir:function(x){ return x.ir==null?-1:x.ir; }, cpc:function(x){ return x.cpcM==null?1e9:x.cpcM; },
             cvr:function(x){ return x.cvrM==null?9:x.cvrM; }, lin:function(x){ return x.lin; }, mom:function(x){ return x.tr&&x.tr.mom!=null?x.tr.mom:-9; }, n:function(x){ return x.n; } }[MPF.sort];
   list.sort(function(a,b){ return (val(a)-val(b))*MPF.dir; });
+  var mh=MPF.hs, mcur=mh||{ k:"score", dir:-1 };   /* 원래대로 = 판단(수요 × 린정 비율) 높은 순 */
+  if(mh) list=hsSort(list, { leaf:function(x){ return x.leaf; }, n:function(x){ return x.n; }, tot:function(x){ return x.tot; }, ir:function(x){ return x.ir; }, cpc:function(x){ return x.cpcM; },
+    cvr:function(x){ return x.cvrM; }, lin:function(x){ return x.lin; }, mom:function(x){ return x.tr ? x.tr.mom : null; }, ph:function(x){ return x.tr ? x.tr.ph : null; },
+    score:function(x){ return x.score; }, top:function(x){ return x.top.length ? R[x.top[0]][K.KW] : null; } }[mh.k], mh.dir);
   var mxTot=Math.max.apply(null, list.map(function(x){ return x.tot; }).concat([1]));
   var chip=function(on,attr,label){ return '<button type="button" class="chip'+(on?' on':'')+'" '+attr+'>'+label+'</button>'; };
-  var th=function(k,label,title){ return '<th class="msrt" data-ms="'+k+'"'+(title?' title="'+title+'"':'')+(MPF.sort===k?' data-dir="'+(MPF.dir<0?"↓":"↑")+'"':'')+'>'+label+'</th>'; };
+  var MD0={ leaf:1, cpc:1, cvr:1, ph:1, top:1 }, th=function(k,label,title){ return hsTh(mcur, "data-ms", k, label, MD0[k]||-1, title); };
   var mg=marginOf();
   var h='<div class="card"><h3>시장 지도 · 칸별 수요와 광고 형편</h3>'
     +'<p class="note">네이버 끝 칸마다 월 검색 '+fmt(RULE.minVol)+' 이상 키워드를 모았다 · 판정과 손익분기는 위 판매 설정(광고 전 수익 '+fmt(mg.margin)+'원 · 목표 전환율 '+(+(SET.tgtCvr*100).toFixed(1))+'%)을 따른다 · 줄을 누르면 그 칸의 키워드만 본다</p>'
     +(all.every(function(x){ return x.lin===0; }) ? '<div class="warn-bar" style="margin-bottom:11px">지금 설정으로는 린정이 하나도 없다. 위 판매 설정에 내 상품의 공급가 · 판매가와 실제로 기대하는 목표 전환율을 넣으면 칸마다 판단이 갈린다.</div>' : '')
     +'<div class="trbar"><span class="set-k">묶음</span>'+chip(!MPF.grp,'data-g=""','전체')+Object.keys(groups).sort().map(function(g){ return chip(MPF.grp===g,'data-g="'+esc(g)+'"',esc(g)); }).join("")+'</div>'
-    +'<div class="tbox"><div class="tscroll"><table class="trt mpt"><thead><tr><th>칸</th>'+th("n","키워드")+th("tot","월 검색수 합")+th("ir","구매의도","검색수로 가중한 평균. 닭가슴살 = 1배")
+    +'<div class="tbox"><div class="tscroll"><table class="trt mpt"><thead><tr>'+th("leaf","칸")+th("n","키워드")+th("tot","월 검색수 합")+th("ir","구매의도","검색수로 가중한 평균. 닭가슴살 = 1배")
     +th("cpc","클릭 단가","3위로 광고할 때 실제 클릭 단가의 중앙값(없으면 3위 입찰가)")+th("cvr","손익분기 전환율","키워드들의 중앙값. 목표 전환율보다 낮아야 광고가 남는다")
-    +th("lin","린정","린정 키워드 수 · 칸 안에서의 비율")+th("mom","4주 전 대비")+'<th>지금</th>'+th("score","판단","수요 × 린정 비율로 줄을 세운다")+'<th>대표 키워드</th></tr></thead><tbody>';
+    +th("lin","린정","린정 키워드 수 · 칸 안에서의 비율")+th("mom","4주 전 대비")+th("ph","지금","곧 철이 온다 → 오르는 중 → 지금 한창 → 내리는 중 → 잔잔")+th("score","판단","수요 × 린정 비율로 줄을 세운다 — 처음 순서")+th("top","대표 키워드")+'</tr></thead><tbody>';
   list.forEach(function(x){ var ok= x.cvrM!=null && x.cvrM<=SET.tgtCvr;
     h+='<tr data-leaf="'+esc(x.key)+'"><td><span class="kw">'+esc(x.leaf)+'</span><div class="sub">'+esc(x.parent.replace("신선식품 > ",""))+'</div></td>'
       +'<td class="num">'+fmt(x.n)+'</td>'
@@ -4294,8 +4568,8 @@ function renderMap(){
   h+='</tbody></table></div></div>'
     +'<p class="note" style="margin:10px 0 0">판단 — <b>노려볼 만</b>: 수요가 칸들의 중앙보다 크고 린정 비율이 위 1/3 · <b>크지만 빡빡</b>: 수요는 큰데 린정 비율이 아래 1/3 · <b>작지만 쉬움</b>: 수요는 작고 린정 비율이 위 1/3 · <b>패스</b>: 린정 없음. 수요 = 월 검색수 합 × 구매의도. 린정 비율은 칸끼리 견준 것이라 판매 설정을 바꾸면 달라진다.</p></div>';
   box.innerHTML=h;
-  box.querySelectorAll("[data-g]").forEach(function(b){ b.onclick=function(){ MPF.grp=b.dataset.g; renderMap(); }; });
-  box.querySelectorAll("[data-ms]").forEach(function(t){ t.onclick=function(){ var k=t.dataset.ms; if(MPF.sort===k) MPF.dir=-MPF.dir; else { MPF.sort=k; MPF.dir=(k==="cpc"||k==="cvr")?1:-1; } renderMap(); }; });
+  box.querySelectorAll("[data-g]").forEach(function(b){ b.onclick=function(){ MPF.grp=b.dataset.g; renderMap(true); }; });
+  box.querySelectorAll("[data-ms]").forEach(function(t){ t.onclick=function(){ var n=hsNext(MPF.hs||{ k:"score", dir:-1 }, t.dataset.ms, +t.dataset.d0); MPF.hs= n && !(n.k==="score" && n.dir<0) ? n : null; renderMap(true); }; });
   box.querySelectorAll("a[data-kw]").forEach(function(a){ a.onclick=function(e){ e.preventDefault(); e.stopPropagation(); pickKw(+a.dataset.kw); }; });
   box.querySelectorAll("tr[data-leaf]").forEach(function(tr){ tr.onclick=function(){
     clearRel(); F.cat=tr.dataset.leaf; F.q=""; document.getElementById("q").value=""; LIMIT=100; setTab("gold"); refresh();
@@ -4533,6 +4807,160 @@ document.getElementById("foot").innerHTML=
  +"<b>클릭률과 전환율은 다른 지표다.</b> 클릭률은 노출 대비 클릭이고, 손익분기 계산에 들어가는 것은 클릭 대비 구매인 전환율이다. "
  +"네이버 0.5% · 쿠팡 0.1% 는 참고선으로만 표시하며 판정에 쓰지 않는다.<br>"
  +"<b>키워드는 하나도 버리지 않았다.</b> 철자가 다르면 다른 시장으로 본다. 의도 분류는 필터일 뿐 삭제가 아니다.";
+/* ── 표 제목을 눌러 정렬 (12/03 밤 보갬: "황금키워드 있는 곳처럼 트렌드 · 시장지도 · 리스트 표마다 제목을 누르면 내림차순 · 오름차순 · 원래대로") ──
+   한 번 = 그 칸의 기본 방향(숫자는 큰 것부터 ↓, 글자는 가나다 ↑, '다음 정점'처럼 가까운 게 먼저인 칸은 ↑), 두 번 = 반대, 세 번 = 원래대로.
+   원래대로 = 그 표 위 정렬 칩(또는 처음 순서). 빈 값(— · 없음 · 미확인)은 방향과 상관없이 늘 맨 아래.
+   위 60개만 보이는 목록(트렌드 세 탭 · 제철 달력 표)은 거른 전부를 줄 세운 뒤 60개를 자른다 — 보이는 60개 안에서만 섞지 않는다(황금키워드 표와 같다).
+   다 보이는 표(판정 기록 · 엑셀 · 판매가 계산기)는 그려진 줄을 그 자리에서 옮긴다(hsScan) — 다시 그려도 고른 정렬이 남는다.
+   키보드: 제목 칸에 Tab 으로 와서 Enter / Space. */
+var HS_COL=(typeof Intl!=="undefined" && Intl.Collator) ? new Intl.Collator("ko",{numeric:true}) : null;
+function hsNext(st, k, d0){   /* 지금 상태 {k,dir} 또는 null → 다음 상태 */
+  if(!st || st.k!==k) return { k:k, dir:d0 };
+  if(st.dir===d0) return { k:k, dir:-d0 };
+  return null;
+}
+/* fn(x) 로 줄 세우기. 빈 값은 맨 아래, 같으면 원래 순서(안정) */
+function hsSort(list, fn, dir){
+  var a=list.map(function(x,i){ return [fn(x), i, x]; });
+  a.sort(function(p,q){ var x=p[0], y=q[0], nx= x==null || x!==x, ny= y==null || y!==y;
+    if(nx || ny) return nx && ny ? p[1]-q[1] : nx ? 1 : -1;
+    var c= typeof x==="string" ? (HS_COL ? HS_COL.compare(x,y) : (x<y?-1:x>y?1:0)) : x-y;
+    return c ? c*dir : p[1]-q[1]; });
+  return a.map(function(p){ return p[2]; });
+}
+/* 줄 세우는 제목 칸. attr = 표마다 다른 data- 이름 */
+function hsTh(st, attr, k, label, d0, title, cls){
+  var on= st && st.k===k;
+  return '<th class="hs'+(cls?' '+cls:'')+'" '+attr+'="'+k+'" data-d0="'+d0+'" data-hsel="'+attr+':'+k+'" tabindex="0" aria-sort="'+(on?(st.dir<0?"descending":"ascending"):"none")+'"'
+    +(on?' data-dir="'+(st.dir<0?"↓":"↑")+'"':'')+(title?' title="'+title+'"':'')+'>'+label+'</th>';
+}
+function hsStyle(){
+  if(document.getElementById("hsStyle")) return;
+  var s=document.createElement("style"); s.id="hsStyle"; s.textContent=[
+  'th.hs{cursor:pointer;user-select:none}',
+  'th.hs:hover{color:var(--ink)}',
+  'th.hs[data-dir]::after{content:attr(data-dir);margin-left:3px;color:var(--brand)}',
+  'th.hs:focus-visible,th.srt:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}'
+  ].join("\n"); document.head.appendChild(s);
+}
+/* ── 다 보이는 표: 그려진 줄을 옮긴다 ── */
+var HSD={};
+function hsCell(td){
+  if(!td) return null;
+  var f=td.querySelector("select,input"), t;
+  if(f) t=String(f.value||"");
+  else { var w=document.createTreeWalker(td, NodeFilter.SHOW_TEXT), n; t="";
+    while((n=w.nextNode())){ if(n.nodeValue.trim()){ t=n.nodeValue; break; } } }
+  t=t.trim();
+  if(!t || /^(—|-|없음|거래 없음|미확인)$/.test(t)) return null;
+  var d=t.match(/^(\d{1,2})\/(\d{1,2})$/); if(d) return +d[1]*100 + +d[2];   /* 12/3 같은 날짜 */
+  var s=t.replace(/,/g,"").replace(/−/g,"-"), m=s.match(/^×\s*(\d+(?:\.\d+)?)/);
+  if(m) return (+m[1]-1)*100;   /* ×1.5 = +50% 로 맞춰 −20% 와 같이 줄 세운다 */
+  m=s.match(/^\+?(-?\d+(?:\.\d+)?)/); if(m) return +m[1];
+  return t;
+}
+function hsColumn(rows, c){   /* 칸의 값 · 숫자 칸인가(숫자가 글보다 많으면 숫자 칸 — 글은 빈 값으로) */
+  var v=rows.map(function(r){ return hsCell(r.cells[c]); }), nn=0, ns=0;
+  v.forEach(function(x){ if(typeof x==="number") nn++; else if(x!=null) ns++; });
+  var num=nn>=ns;
+  return { num:num, v:v.map(function(x){ return num ? (typeof x==="number"?x:null) : (x==null?null:String(x)); }) };
+}
+function hsApply(tb, name){
+  var st=HSD[name], body=tb.tBodies[0]; if(!body) return;
+  var rows=[].slice.call(body.rows).sort(function(a,b){ return a.dataset.hso-b.dataset.hso; }), out=rows;
+  if(st){ var C=hsColumn(rows, st.k), V=new Map(); rows.forEach(function(r,i){ V.set(r, C.v[i]); }); out=hsSort(rows, function(r){ return V.get(r); }, st.dir); }
+  var fr=document.createDocumentFragment(); out.forEach(function(r){ fr.appendChild(r); }); body.appendChild(fr);
+  [].forEach.call(tb.tHead.rows[0].cells, function(th, c){ if(!th.classList.contains("hs")) return; var on= st && st.k===c;
+    if(on) th.setAttribute("data-dir", st.dir<0?"↓":"↑"); else th.removeAttribute("data-dir");
+    th.setAttribute("aria-sort", on ? (st.dir<0?"descending":"ascending") : "none"); });
+}
+function hsScan(root){
+  if(!root) return; hsStyle();
+  [].forEach.call(root.querySelectorAll("table"), function(tb, ti){
+    if(tb.classList.contains("mx") || !tb.tHead || tb.tHead.rows.length!==1 || !tb.tBodies[0]) return;
+    var rows=tb.tBodies[0].rows; if(rows.length<2) return;
+    var name=root.id+":"+ti, first=rows[0];
+    [].forEach.call(rows, function(r,i){ r.dataset.hso=i; });
+    [].forEach.call(tb.tHead.rows[0].cells, function(th, c){
+      var cell=first.cells[c]; if(!th.textContent.trim() || !cell || cell.querySelector("button,svg")) return;   /* 빈 제목 · 단추 칸 · 그림 칸은 빼고 */
+      th.classList.add("hs"); th.tabIndex=0; th.setAttribute("data-hsel", name+":"+c); th.setAttribute("aria-sort","none"); });
+    tb.tHead.onclick=function(ev){
+      var th=ev.target.closest && ev.target.closest("th.hs"); if(!th) return;
+      var c=th.cellIndex, rs=[].slice.call(tb.tBodies[0].rows), d0= hsColumn(rs, c).num ? -1 : 1;
+      HSD[name]=hsNext(HSD[name], c, d0); hsApply(tb, name);
+    };
+    if(HSD[name]) hsApply(tb, name);
+  });
+}
+function hsAfter(f, id){ return function(){ var r=f.apply(this, arguments); hsScan(document.getElementById(id)); return r; }; }
+renderLog=hsAfter(renderLog, "panel-log");
+renderXls=hsAfter(renderXls, "panel-xls");
+renderMargin=hsAfter(renderMargin, "panel-margin");
+/* 제목 칸에서 Enter / Space = 누르기. 표를 다시 그려도 그 제목 칸에 머문다 */
+document.addEventListener("keydown", function(ev){
+  var t=ev.target; if(!t || !t.matches || !t.matches("th.hs, th.srt") || (ev.key!=="Enter" && ev.key!==" ")) return;
+  ev.preventDefault(); var sel=t.getAttribute("data-hsel"); t.click();
+  var n= sel && !document.body.contains(t) ? document.querySelector('th[data-hsel="'+sel+'"]') : null; if(n) n.focus({preventScroll:true});
+});
+hsStyle();
+document.querySelectorAll("th.srt").forEach(function(h){ h.tabIndex=0; });
+/* ── 화면 밝기: 자동 · 밝게 · 어둡게 (12/03 밤 보갬 "화이트모드와 다크모드 두 가지 버전으로 볼 수 있나") ──
+   색은 원래 두 벌(밝은 판 · 어두운 판)이 다 있다. 지금까지는 claude.ai · 기기 설정만 따랐고, 이제 머리 줄에서 직접 고른다.
+   자동 = 전처럼 claude.ai(또는 기기) 설정을 따른다. 고른 것은 이 브라우저에만 남는다(localStorage — 못 쓰면 늘 자동).
+   claude.ai 가 나중에 바탕 설정(data-theme)을 바꿔도: 자동이면 따르고, 밝게/어둡게를 골랐으면 고른 쪽을 다시 건다.
+   빠르게: 바꿀 때 다시 그리는 것은 색을 글자로 박아 넣는 엑셀 탭 그림(cat())뿐 — 나머지는 CSS 색 이름이라 저절로 바뀐다. */
+var THM={ mode:"auto", host:null, set:null, el:null, fight:0 };
+var THM_T=[["auto","자동","claude.ai · 기기 설정을 따른다",'<circle cx="8" cy="8" r="5.6"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2z" fill="currentColor" stroke="none"/>'],
+  ["light","밝게","흰 바탕",'<circle cx="8" cy="8" r="2.7"/><path d="M8 1.5v1.7M8 12.8v1.7M1.5 8h1.7M12.8 8h1.7M3.4 3.4l1.2 1.2M11.4 11.4l1.2 1.2M3.4 12.6l1.2-1.2M11.4 4.6l1.2-1.2"/>'],
+  ["dark","어둡게","검은 바탕",'<path d="M13.4 9.7A5.7 5.7 0 0 1 6.3 2.6a5.7 5.7 0 1 0 7.1 7.1z"/>']];
+function thmStyle(){
+  if(document.getElementById("thmStyle")) return;
+  var s=document.createElement("style"); s.id="thmStyle"; s.textContent=[
+  '.thm{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2)}',
+  '.thm button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px 0 8px;border:0;border-radius:999px;background:none;font:inherit;font-size:12px;font-weight:700;color:var(--ink-3);cursor:pointer;white-space:nowrap}',
+  '.thm button:hover{color:var(--ink)}',
+  '.thm button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(20,22,15,.16)}',
+  '.thm button:focus-visible{outline:2px solid var(--brand);outline-offset:1px}',
+  '.thm svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}',
+  '.thm button[aria-pressed="true"] svg{color:var(--brand)}',
+  '@media (max-width:420px){.thm .l{display:none} .thm button{padding:0 8px}}'
+  ].join("\n"); document.head.appendChild(s);
+}
+function thmRead(){ try{ var v=localStorage.getItem("kwlab.theme"); return v==="light"||v==="dark" ? v : "auto"; }catch(e){ return "auto"; } }
+function thmApply(){
+  var r=document.documentElement, want= THM.mode==="auto" ? THM.host : THM.mode;
+  THM.set=want||null;
+  if(want){ if(r.getAttribute("data-theme")!==want) r.setAttribute("data-theme", want); } else if(r.hasAttribute("data-theme")) r.removeAttribute("data-theme");
+}
+function thmRedraw(){ if(TAB==="xls") renderXls(); }   /* 엑셀 탭 그림만 색을 글자로 갖고 있다 */
+function thmSet(mode){
+  if(mode===THM.mode) return;
+  THM.mode=mode; try{ if(mode==="auto") localStorage.removeItem("kwlab.theme"); else localStorage.setItem("kwlab.theme", mode); }catch(e){}
+  thmApply(); thmPaint(); thmRedraw();
+}
+function thmPaint(){ if(THM.el) [].forEach.call(THM.el.children, function(b){ b.setAttribute("aria-pressed", b.dataset.thm===THM.mode); }); }
+function thmMount(){
+  var top=document.querySelector("header.top .top-in"); if(!top) return;
+  thmStyle();
+  var g=document.createElement("div"); g.className="thm"; g.setAttribute("role","group"); g.setAttribute("aria-label","화면 밝기");
+  g.innerHTML=THM_T.map(function(T){ return '<button type="button" data-thm="'+T[0]+'" title="'+T[1]+' — '+T[2]+'" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true">'+T[3]+'</svg><span class="l">'+T[1]+'</span></button>'; }).join("");
+  g.onclick=function(ev){ var b=ev.target.closest && ev.target.closest("[data-thm]"); if(b) thmSet(b.dataset.thm); };
+  top.appendChild(g); THM.el=g; thmPaint();
+}
+function thmInit(){
+  var r=document.documentElement;
+  THM.host=r.getAttribute("data-theme"); THM.mode=thmRead();
+  thmMount(); thmApply();
+  /* claude.ai 가 바탕 설정을 바꾸면: 그 값을 기억하고, 밝게/어둡게를 골랐으면 고른 쪽을 다시 건다(서로 되받아치면 몇 번 뒤 손 뗀다) */
+  try{ new MutationObserver(function(){
+    var a=r.getAttribute("data-theme"); if(a===THM.set) return;
+    THM.host=a;
+    if(THM.mode!=="auto" && THM.fight<8){ THM.fight++; thmApply(); return; }
+    THM.set=a; thmRedraw();
+  }).observe(r, { attributes:true, attributeFilter:["data-theme"] }); }catch(e){}
+  try{ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function(){ if(!THM.set) thmRedraw(); }); }catch(e){}
+}
+thmInit();
 refresh();
 setTimeout(trWarm, 800);   /* 빠르게: 첫 화면 뒤 쉬는 틈에 트렌드 탭 준비(위 trWarm) */
 })();
