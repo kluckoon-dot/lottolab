@@ -78,10 +78,20 @@
   - 칸 목록 `14df5a1e`(198개)
   - 화면 전체 글 `187ae5e5`
 
+## 기록 다시 적용 건너뛰기 (같은 날 저녁, 보갬 "그것도 줄여줘")
+- 열자마자 `loadSavedUploads` 가 저장된 기록을 다시 적용하고 `buildCats` · `recalc` · `refresh` 로 표 · 머리 카드를 한 번 더 그렸다. 적용할 기록이 하나도 없을 때도 그랬다.
+- 이제 다음 넷이 모두 맞으면 다시 셈 · 다시 그리기를 건너뛴다. 바뀌는 값이 없기 때문이다.
+  - PC 실시간이 아니다(`!LIVE`).
+  - 받을 기록이 0개다(브라우저에 둔 엑셀 · 저장본 아이템스카우트 · 판매가 계산기).
+  - 전에도 기록이 없었다(`XROWS` 가 비어 있음).
+  - 직접 고친 상품수 기록(`kwlab.prodManual`)이 없다.
+- 하나라도 있으면 전처럼 다 한다. PC 실시간은 늘 전처럼 한다.
+- 잰 값(5번): 이 자리가 32~59ms → 0.1ms
+- 같은 화면 확인: 화면 전체 글 · 황금키워드 패널 · 칸 목록 해시가 전과 같았다(기록 없을 때). 상품수 기록을 하나 넣었을 때도 전과 같았고, 그때는 전처럼 다시 그렸다(39~69ms).
+
 ## 다음 후보(아직 안 함)
-- 기록 다시 적용(`loadSavedUploads` → `refresh`)이 아무것도 바꾸지 않을 때도 표를 한 번 더 그린다(약 70ms). 바뀐 것이 없을 때를 정확히 가려야 해서 아직 두었다.
 - data-*.js 읽기(합쳐 약 24MB)는 브라우저 몫이 크다.
 
 ## 파일
-- `prototype/keyword-lab.js` · `prototype/pack/app/keyword-lab.js` · `prototype/update/app/keyword-lab.js` (같은 파일, 오후 판 sha256 b2ba4c17…)
+- `prototype/keyword-lab.js` · `prototype/pack/app/keyword-lab.js` · `prototype/update/app/keyword-lab.js` (같은 파일, 저녁 판 sha256 6b1d7c76…)
 - 만든 곳: `클로드\20261203_키워드랩_제철달력\03_편집\patch-calendar.cjs` (02_원본 v202 + ws-calendar.js → site/keyword-lab.js, 몇 번 돌려도 같은 결과)

@@ -1841,12 +1841,13 @@ async function loadSavedUploads(){
   if(!LIVE) (window.ISRECS||[]).forEach(function(b){ if(!got.some(function(g){ return g.file===b.file; })){ applyBaked(b); b.where="baked"; got.push(b); } });
   /* 저장본에 실린 판매가 계산기 (PC 실시간에서는 넣는곳의 엑셀을 직접 읽는다) */
   if(!LIVE) (window.CALCRECS||[]).forEach(function(b){ if(!got.some(function(g){ return g.kind==="calc" && g.file===b.file; })){ b.where="baked"; got.push(b); } });
+  var same= !LIVE && !got.length && !XROWS.length && !Object.keys(manualLoad()).length;   /* 적용할 것이 없다(12/03 빠르게) */
   XROWS=got;
   /* 키워드도구·아이템스카우트 엑셀은 다시 적용한다. 오래된 것부터 — 새것이 이기게. */
   var nk=got.filter(function(x){ return x.kind==="naverkw"||x.kind==="itemscout"; })
     .sort(function(a,b){ return String(a.at).localeCompare(String(b.at)); });
   if(nk.length) nk.forEach(applyRec);
-  applyManualAll(); buildCats(); recalc(); refresh();
+  if(!same){ applyManualAll(); buildCats(); recalc(); refresh(); }
   await syncInbox();
   restoreCalc();
   renderCalcPick();
