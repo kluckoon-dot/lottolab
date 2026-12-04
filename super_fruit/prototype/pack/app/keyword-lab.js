@@ -397,7 +397,8 @@ function catFacet(){
   /* 네이버 분류대로 묶는다: 윗자리(신선식품 > 과일)마다 한 묶음, 그 안에 끝 칸(사과 · 배 …).
      신선식품 묶음을 먼저, 그 안에서는 키워드가 많은 순 */
   var keep=F.cat, grp={}, none=0, leaves=0; F.cat="";
-  for(var i=0;i<N;i++){ if(!passes(i)) continue; var c=catLast(i); if(!c){ none++; continue; }
+  var PL= !keep && PSC ? PSC : null, PM= PL ? PL.length : N;   /* 칸을 안 골랐으면 표의 거르기와 같은 줄이다 (20) */
+  for(var q=0;q<PM;q++){ var i= PL ? PL[q] : q; if(!PL && !passes(i)) continue; var c=catLast(i); if(!c){ none++; continue; }
     var p=catParent(i), g=grp[p]||(grp[p]={ n:0, leaf:{} }); g.n++; if(!g.leaf[c]){ g.leaf[c]=0; leaves++; } g.leaf[c]++; }
   F.cat=keep;
   var rank=function(p){ return p==="기타"?3 : p.indexOf("신선식품")===0?0 : p.indexOf("식품 외")===0?2 : 1; };
@@ -459,7 +460,8 @@ function renderProfit(){
       +' (클릭당 '+fmt(pf.cpc)+'원'+(pf.real?'':' · 3위 입찰가')+(roasMult()!==1?' × '+roasMult():'')+' ÷ 전환율 '+(SET.tgtCvr*100).toFixed(1)+'%) · 수익률 = 수익 ÷ 판매가'
     : (kw?'<b>'+esc(kw)+'</b> 키워드는 클릭 단가를 아직 몰라 광고비를 빼지 못했다':'키워드를 고르면 광고비까지 뺀다')+' · '+pre;
 }
-function fmt(n){ return Math.round(n).toLocaleString("ko-KR"); }
+var FMT_NF= typeof Intl!=="undefined" && Intl.NumberFormat ? new Intl.NumberFormat("ko-KR") : null;   /* 숫자 틀 한 번만 (20) */
+function fmt(n){ return FMT_NF ? FMT_NF.format(Math.round(n)) : Math.round(n).toLocaleString("ko-KR"); }
 function el(t,c,x){ var e=document.createElement(t); if(c)e.className=c; if(x!=null)e.textContent=x; return e; }
 
 /* 키워드별 고정값은 한 번만 계산한다.
@@ -856,7 +858,9 @@ function passes(i){
   return true;
 }
 /* 통과 개수만 센다. 줄 세우지 않는다. */
-function countPass(){ var c=0; for(var i=0;i<N;i++) if(passes(i)) c++; return c; }
+var PSC=null;   /* 표를 그리는 동안만: 거르기를 통과한 줄 번호(작은 것부터). 그리기가 끝나면 null (20) */
+function passList(){ var out=[]; for(var i=0;i<N;i++) if(passes(i)) out.push(i); return out; }
+function countPass(){ if(PSC) return PSC.length; var c=0; for(var i=0;i<N;i++) if(passes(i)) c++; return c; }
 /* 상위 K개만 고른다. 전부 정렬한 결과와 같다는 것을 실측으로 확인했다. */
 var SORTKEY={
   tot:   function(i){ return S_tot[i]; },
@@ -877,16 +881,17 @@ var SORTKEY={
 function sortKey(){ return SORT.k || (F.rel ? (F.relOrder?"ask":"tot") : "gold"); }
 /* 걸러진 전부를 지금 정렬로 줄 세운다. 복사·다운로드도 이것을 쓴다. */
 function allPassing(){
-  var out=[]; for(var r0=0;r0<N;r0++) if(passes(r0)) out.push(r0);
+  var out= PSC ? PSC.slice() : passList();
   var f=SORTKEY[sortKey()], d=SORT.k?SORT.dir:-1;
   out.sort(function(a,b){ var x=f(a), y=f(b); return x===y ? S_tot[b]-S_tot[a] : (x<y?-d:d); });
   return out;
 }
 function topN(K2){
   if(F.rel || SORT.k) return allPassing().slice(0,K2);
-  var idx=new Int32Array(K2), n=0, floor=-Infinity;
-  for(var i=0;i<N;i++){
-    if(!passes(i)) continue;
+  var idx=new Int32Array(K2), n=0, floor=-Infinity, PL=PSC, PM= PL ? PL.length : N;
+  for(var q=0;q<PM;q++){
+    var i= PL ? PL[q] : q;
+    if(!PL && !passes(i)) continue;
     var g=C_gold[i];
     if(n<K2){
       var j=n++;
@@ -1121,7 +1126,8 @@ function setTab(n){ TAB=n; hideTip();
 }
 
 /* ── 표 ── */
-function renderTable(){
+function renderTable(){ PSC=passList(); try{ return renderTable0(); } finally{ PSC=null; } }
+function renderTable0(){
   syncFilters();
   var shown=topN(LIMIT), body=document.getElementById("kwBody"); body.innerHTML="";
   var total=countPass();
@@ -1522,8 +1528,8 @@ function drawDevice(a,s){
    +'<text class="vlabel" x="'+L+'" y="12">기기 비중</text>'
    +'<rect x="'+L+'" y="18" width="'+Math.max(1,pw)+'" height="30" rx="4" fill="var(--s1)" data-t="PC '+pcP.toFixed(1)+'%"/>'
    +'<rect x="'+(L+pw+2)+'" y="18" width="'+Math.max(1,iw-pw-2)+'" height="30" rx="4" fill="var(--s2)" data-t="모바일 '+moP.toFixed(1)+'%"/>'
-   +'<text class="ax" x="'+(L+6)+'" y="37" style="font-weight:600;fill:#fff">PC '+pcP.toFixed(0)+'%</text>'
-   +'<text class="ax" x="'+(W-L-6)+'" y="37" text-anchor="end" style="font-weight:600;fill:#fff">모바일 '+moP.toFixed(0)+'%</text>'
+   +'<text class="ax" x="'+(L+6)+'" y="37" style="font-weight:600;fill:var(--on-s1)">PC '+pcP.toFixed(0)+'%</text>'
+   +'<text class="ax" x="'+(W-L-6)+'" y="37" text-anchor="end" style="font-weight:600;fill:var(--on-s2)">모바일 '+moP.toFixed(0)+'%</text>'
    +'<text class="vlabel" x="'+L+'" y="70">순위별 입찰가 (원)</text>';
   var pcs=[a[K.BP1],a[K.BP2],a[K.BP3]], mos=[a[K.BM1],a[K.BM2],a[K.BM3]];
   var maxB=Math.max(1,pcs[0],mos[0])*1.12, rw=iw-116;
@@ -2483,7 +2489,7 @@ function renderMargin(){
   parts.forEach(function(p){
     var w=Math.max(0,(p[1]/tot)*iw);
     out+='<rect x="'+x+'" y="20" width="'+Math.max(0,w-2)+'" height="34" rx="4" fill="'+p[2]+'" data-t="'+p[0]+' '+fmt(p[1])+'원 · '+(p[1]/tot*100).toFixed(1)+'%"/>';
-    if(w>64) out+='<text class="ax" x="'+(x+7)+'" y="41" style="font-weight:600;fill:#fff">'+p[0]+'</text>';
+    if(w>64) out+='<text class="ax" x="'+(x+7)+'" y="41" style="font-weight:600;fill:var(--on-'+p[2].slice(6,-1)+')">'+p[0]+'</text>';
     x+=w;
   });
   out+='<text class="vlabel" x="'+L+'" y="13">판매가 '+fmt(SET.sell)+'원 = 100%</text>';
@@ -2512,7 +2518,7 @@ function renderMargin(){
       var pct = passAt(m*c/roasMult())/CPC_SORTED.length*100;
       var st = pct>=80?7:pct>=60?6:pct>=40?5:pct>=25?4:pct>=12?3:pct>=3?2:1;
       var here = near && c===nearC;
-      h+='<td><div class="mxc'+(here?" here":"")+'" style="background:var(--seq'+st+');color:'+(st<=3?"var(--ink-2)":"#fff")+'" '
+      h+='<td><div class="mxc'+(here?" here":"")+'" style="background:var(--seq'+st+');color:var(--mxo'+st+')" '
         +'data-t="광고 전 수익 '+fmt(m)+'원 · 전환율 '+(c*100).toFixed(0)+'% → 감당 CPC '+fmt(m*c/roasMult())+'원 → '+pct.toFixed(1)+'%">'+pct.toFixed(0)+'%</div></td>';
     });
     h+='</tr>';
@@ -2572,7 +2578,7 @@ function renderStatus(){
   byI.forEach(function(n,i){
     var w=(n/tot)*iw;
     out+='<rect x="'+x+'" y="18" width="'+Math.max(0,w-2)+'" height="34" rx="4" fill="'+col[i]+'" data-t="'+INTENT[i]+' '+fmt(n)+'개 · '+(n/tot*100).toFixed(1)+'%"/>';
-    if(w>72) out+='<text x="'+(x+10)+'" y="39" style="font-size:12px;font-weight:700;fill:'+(i===4?"var(--ink)":"#fff")+'">'+INTENT[i]+'</text>';
+    if(w>72) out+='<text x="'+(x+10)+'" y="39" style="font-size:12px;font-weight:700;fill:'+["var(--on-brand)","var(--on-s1)","var(--on-s2)","#fff","var(--ink)"][i]+'">'+INTENT[i]+'</text>';
     x+=w;
   });
   out+='<text class="vlabel" x="'+L+'" y="12">전체 '+fmt(tot)+'개</text>';
@@ -3496,7 +3502,7 @@ function drawCombo(){
     if(left) svg+='<text class="ax" x="'+(L-8)+'" y="'+(gy+3.5).toFixed(1)+'" text-anchor="end">'+FM[left](S[left].max*g/4)+'</text>';
     if(on.clk) svg+='<text class="ax" x="'+(L+iw+8)+'" y="'+(gy+3.5).toFixed(1)+'">'+(g*25)+'%</text>';
   }
-  if(left) svg+='<text class="cb-pk" x="'+(L-8)+'" y="13" text-anchor="end" style="fill:'+C[left]+'">'+NAMES[left]+'</text>';
+  if(left) svg+='<text class="cb-pk" x="'+(L-8)+'" y="13" text-anchor="end" style="fill:var(--cbt-'+left+','+C[left]+')">'+NAMES[left]+'</text>';
   if(on.clk) svg+='<text class="cb-pk" x="'+(W-2)+'" y="13" text-anchor="end" style="fill:'+C.clk+'">클릭량</text>';
   var line=function(k, area){
     var vals=S[k].vals, col=C[k], full="", lastFull=n-1, out="";
@@ -4961,6 +4967,63 @@ function thmInit(){
   try{ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function(){ if(!THM.set) thmRedraw(); }); }catch(e){}
 }
 thmInit();
+/* ── 어두운 판 글자 대비 (12/04 보갬 "어두운 버전일 때 일부 박스가 너무 밝아 가독성이 떨어진다 — 메뉴 띠처럼 눈이 편하면서 잘 보이게") ──
+   본보기 = 메뉴 띠: 어두운 청록 바탕 + 민트 글자, 고른 칸은 민트로 채우고 진한 글자.
+   - 키워드 머리 카드: 밝은 민트 그라데이션 + 흰 글자(대비 1.4~1.7) → 어두운 청록 + 밝은 글자(5.4~10)
+   - 민트로 채운 선택 칩 · 단추 · 알약: 흰 글자(2.7) → 진한 글자(6.0), 연민트로 채우던 품목 칩 · 검색 단추는 민트로
+   - 흐린 글자(--ink-3) · 패스 알약(--skip) · 빨강 글자(--up): 올린 칸 · 초록 칸 위에서 4.0~4.3 → 4.8~5.2, 의도 알약 파랑 · 주황 3.7~3.9 → 5.6
+   - 그림 막대 위 글자 · 수익 칸 색표: 밝은 칸에는 진한 글자, 종합 차트 '검색수' 이름표(3.5)는 밝은 파랑
+   - 거의 흰 상자(거르기 칩 · 마우스 설명 · 달력 '오늘'): 밝은 판의 검정 채움이 뒤집혀 흰색이 된 것 → 청록 · 어두운 상자
+   - 색 칸(수익 칸 색표 · 막대)은 밝기가 곧 값이라 바탕은 그대로 둔다
+   밝은 판은 바꾸지 않는다 — 새 색 이름(--on-s1 …)의 밝은 판 값은 전에 쓰던 흰색 · --ink-2 그대로다.
+   html 은 매일 수집이 올리지 않으므로 색은 여기서 style 로 단다. */
+var DK_LIGHT=[
+  ':root{--on-s1:#fff;--on-s2:#fff;--on-warn:#fff;--on-good:#fff;--mxo1:var(--ink-2);--mxo2:var(--ink-2);--mxo3:var(--ink-2);--mxo4:#fff;--mxo5:#fff;--mxo6:#fff;--mxo7:#fff}'
+];
+var DK_DARK=[
+  ':root{--ink-3:#9a9d90;--skip:#9a9c91;--on-s1:#06101e;--on-s2:#170802;--on-warn:#241604;--on-good:#0c241b;--mxo3:var(--ink);--mxo5:#06101e;--mxo6:#06101e;--mxo7:#06101e;--cbt-vol:#7aa3f2;--up:#ea7a6c}',
+  /* 키워드 머리 카드 */
+  '.hero{background:linear-gradient(101deg,#263e31,var(--brand-soft));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--brand) 40%,transparent)}',
+  '.hero-em{background:rgba(143,212,184,.10)}',
+  '.hero-eyebrow{color:var(--brand-ink)}',
+  '.hero-kw{color:var(--ink)}',
+  '.hero-sub{color:var(--ink-2)}',
+  '.htag{background:rgba(143,212,184,.14);color:var(--brand-ink)}',
+  '.htag.good{background:color-mix(in srgb,var(--good) 22%,transparent);color:#86d9a9}',
+  '.htag.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);color:#f0bd73}',
+  '.htag.skip{background:rgba(242,243,234,.08);color:var(--ink-2)}',
+  '.hbtn{background:var(--brand);color:var(--on-brand)}',
+  '.hbtn.alt{background:rgba(143,212,184,.10);color:var(--brand-ink);box-shadow:inset 0 0 0 1px rgba(143,212,184,.24)}',
+  '.hbtn:hover{filter:brightness(1.08)}',
+  /* 검색 단추 · 품목 바로가기에서 고른 칩: 연민트 + 흰 글자 → 민트 + 진한 글자 */
+  '.hs-go,.hchip[aria-pressed="true"]{background:var(--brand);border-color:var(--brand);color:var(--on-brand)}',
+  /* 민트로 채운 선택 칩 · 단추 · 알약 */
+  '.seg button[aria-pressed="true"],.profit-k:not(.alt),.nmt.on,.pill.buy3,.schip[aria-pressed="true"],.tw-seg button[aria-pressed="true"],#fType .chip[aria-pressed="true"],.fchips .fc,.chip.on,.relbar .rel-tier button.on,.relbar button.on{color:var(--on-brand)}',
+  '.schip[aria-pressed="true"] .n,.hchip[aria-pressed="true"] .n{color:color-mix(in srgb,var(--on-brand) 85%,var(--brand))}',
+  '.live-fail{color:#2a0b07}',
+  /* 의도 알약(정보성 · 탐색성): 옅게 물든 바탕 위 파랑 · 주황 3.7~3.9 → 밝게 */
+  '.intent1{color:#7aa3f2}',
+  '.intent2{color:#f08a5d}',
+  /* 거르기 칩(세부 의도 · 검색수 · 구매의도 · 광고 클릭률): 밝은 판은 검정으로 채운다 → 어두운 판에선 거의 흰 알약. 청록 바탕 + 민트 테두리 · 글자로 */
+  '.chip[aria-pressed="true"]:not(.on){background:#263e31;border-color:var(--brand);color:var(--brand-ink)}',
+  /* 마우스 올리면 뜨는 설명 · 달력의 \'오늘\' 표: 흰 상자 → 어두운 상자 · 민트 */
+  '.tip{background:var(--surface-3);color:var(--ink);box-shadow:0 0 0 1px var(--line-strong),0 4px 16px rgba(0,0,0,.4)}',
+  '#wsCard .tdy-tag,#dsCard .tdy-tag{background:var(--brand);color:var(--on-brand)}',
+  /* 상품명 만들기: 태그 속 작은 숫자(흐리게 .75) 3.9~4.0 → .9 */
+  '.nmt small,.nmtag small{opacity:.9}'
+];
+function dkStyle(){
+  if(document.getElementById("dkStyle")) return;
+  var pre=function(rule, p){
+    var k=rule.indexOf("{"), sel=rule.slice(0,k), body=rule.slice(k);
+    return sel.split(",").map(function(x){ x=x.trim(); return x===":root" ? p : p+" "+x; }).join(",")+body;
+  };
+  var dark=DK_DARK.map(function(r){ return pre(r, ':root[data-theme="dark"]'); }).join("\n"),
+      auto='@media (prefers-color-scheme:dark){\n'+DK_DARK.map(function(r){ return pre(r, ':root:not([data-theme="light"])'); }).join("\n")+'\n}';
+  var s=document.createElement("style"); s.id="dkStyle"; s.textContent=DK_LIGHT.join("\n")+"\n"+auto+"\n"+dark;
+  document.head.appendChild(s);
+}
+dkStyle();
 refresh();
 setTimeout(trWarm, 800);   /* 빠르게: 첫 화면 뒤 쉬는 틈에 트렌드 탭 준비(위 trWarm) */
 })();

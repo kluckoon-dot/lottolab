@@ -50,3 +50,6 @@
 - 만든 곳: `클로드\20261203_키워드랩_제철달력\03_편집\patch-calendar.cjs` 0~18단계.
   - 재료: 02_원본 v202 + ws-calendar.js · trend-tabs.js · theme-toggle.js · table-sort.js
   - 몇 번 돌려도 같은 결과가 나온다.
+
+## 이어서
+- 12/04 판(어두운 판 글자 대비 · 황금 표 빠르게)은 [44](44-dark-contrast-and-faster-table.md).
