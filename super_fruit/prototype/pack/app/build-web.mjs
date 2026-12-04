@@ -68,6 +68,7 @@ const catBits = kw => { const raw = CATF(nkw(kw)), m = raw && CMAP[raw]; if (!m 
 const SITEM = new Map();
 const seedItem = sd => { if (SITEM.has(sd)) return SITEM.get(sd);
   const raw = CATF(nkw(sd)); let b = CATF.base(); const m0 = raw && CMAP[raw];
+  if (m0 && m0[0] === "식품 외") { SITEM.set(sd, ""); return ""; }   // 사과박스 · 사과축제 씨앗은 표를 안 준다 (12/04 전수조사)
   if (!b && m0 && m0[0].indexOf("신선식품") === 0) b = raw;
   const it = b && CMAP[b] && CMAP[b][0].indexOf("신선식품") === 0 ? b : ""; SITEM.set(sd, it); return it; };
 /* 받아 둔 목록 */
@@ -87,9 +88,11 @@ catch (e) { if (e.code !== "ENOENT") throw e; }
 /* 품목 이름 + 쓰임 · 요리 · 산지 말을 정확히 그 말로 물은 값 (fetch-combos.mjs, 2026-10-28) — 연관 목록에 안 나오는 조합 키워드 */
 try { for (const line of fs.readFileSync(path.join(NO, "related-combos.ndjson"), "utf8").split("\n")) { if (!line.trim()) continue; let j; try { j = JSON.parse(line); } catch { continue; } if (j && j.rows) LIST.push(["", j.at, j.rows.filter(r => (r[1] || 0) + (r[2] || 0) >= 30)]); } } catch (e) { if (e.code !== "ENOENT") throw e; }   // 네이버는 묻는 말을 "< 10" 으로라도 돌려준다 — 검색 30 아래는 담지 않는다
 const LT = new Map(), VOTE = new Map();   // 키워드 → 가장 새 목록 줄 · 씨앗 품목 표
-for (const [sd, at, rows] of LIST) { const it = sd ? seedItem(sd) : "";
+const OWN = new Map();   // 씨앗 → 그 씨앗의 가장 새 목록 (이웃 품목을 줄 때 그 키워드 자신의 목록을 본다 · 12/04)
+for (let li = 0; li < LIST.length; li++) { const [sd, at, rows] = LIST[li]; const it = sd ? seedItem(sd) : "";
+  if (sd) { const o = OWN.get(sd); if (!o || String(at) > String(o.at)) OWN.set(sd, { at, rows }); }
   for (const x of rows) { const k = x[0]; const o = LT.get(k); if (!o || String(at) > String(o.at)) LT.set(k, { x, at, seed: sd });
-    if (it) { let v = VOTE.get(k); if (!v) VOTE.set(k, v = { items: {}, n: 0 }); v.items[it] = (v.items[it] || 0) + 1; v.n++; } } }
+    if (it) { let v = VOTE.get(k); if (!v) VOTE.set(k, v = { items: {}, n: 0, li: [] }); v.items[it] = (v.items[it] || 0) + 1; v.n++; v.li.push(li); } } }
 /* 입찰가 · 예상 실적 · 식품 판정 (목록에만 있던 키워드) */
 const XB = Object.assign({}, rdj("related-more-extra.json") || {});
 for (const [k, v] of Object.entries((RR && RR.extra) || {})) if (!XB[k] || !XB[k].b) XB[k] = v;
@@ -114,10 +117,32 @@ for (const [k, o] of LT) {
   R.push(row); BY.set(k, R.length - 1); ADDED.add(k); nAdd++;
 }
 /* 네이버 이웃 품목 */
-const NB = {};
+/* 엉뚱한 이웃 막기 (12/04 보갬 — 사과 칸에 엔비디아 · 엔비디아주가가 딸려 왔다). 전수조사 기록: 클로드\20261204_키워드랩_엉뚱한키워드_전수조사\
+   ㄱ 분류기가 식품 아닌 말로 막은 키워드(CATF.NF — 주가 · 실적 · 금값 · 룰루레몬 …)는 이웃 품목을 받지 않는다
+   ㄴ 맛집 · 여행 · 숙소 · 시장 · 역 같은 장소 말도 받지 않는다
+   ㄷ 그 키워드 자신의 목록(8줄 이상)에 식품이 30% 미만이면 받지 않는다 — 엔비디아 목록은 주식 말뿐이다
+   ㄹ 표를 준 씨앗보다 5배 넘게 큰 말은 자기 목록 식품이 60% 이상일 때만 받는다 — 큰 말 하나가 지도 칸 상위를 차지한다
+   18,036개 → 2,140개 (12/04 데이터로 시험). 빠진 것은 거의 식품 아닌 말 · 장소 말이고, 진짜 식품은 분류기가 직접 읽는다 */
+const NB = {}, NBCUT = { nf: 0, place: 0, own: 0, big: 0 }, NBCUT_EX = { nf: [], place: [], own: [], big: [] };
+const NB_PLACE = /맛집|술집|가볼만한곳|여행|펜션|숙소|호텔|리조트|아울렛|축제|뷔페|오마카세|데이트|근처|주변|투어|(역|항|시장|공원|해수욕장)$/;
+const kvol = k => { const o = LT.get(k); return o ? (+o.x[1] || 0) + (+o.x[2] || 0) : 0; };
+const FOODK = new Map(), isFoodKw = k => { let f = FOODK.get(k); if (f != null) return f; const raw = CATF(nkw(k)); const m = !CATF.NF && raw && CMAP[raw];
+  f = m && m[0] !== "식품 외" ? 1 : 0; FOODK.set(k, f); return f; };
+const nbCut = (why, k) => { NBCUT[why]++; if (NBCUT_EX[why].length < 400) NBCUT_EX[why].push([k, kvol(k)]); };
 for (const [k, v] of VOTE) { if (v.n < 5 || CATF(nkw(k))) continue;
   let best = "", bc = 0; for (const it in v.items) if (v.items[it] > bc) { bc = v.items[it]; best = it; }
-  if (bc / v.n >= 0.8) NB[k] = best; }
+  if (bc / v.n < 0.8) continue;
+  if (CATF.NF) { nbCut("nf", k); continue; }
+  const nk = nkw(k); if (NB_PLACE.test(nk)) { nbCut("place", k); continue; }
+  const own = OWN.get(k); let share = null;
+  if (own) { let n = 0, f = 0; for (const x of own.rows.slice(0, 40)) { if (nkw(x[0]) === nk) continue; n++; f += isFoodKw(x[0]); } if (n >= 8) share = f / n; }
+  if (share != null && share < 0.3) { nbCut("own", k); continue; }
+  let mx = 0; for (const li of v.li) { const sd = LIST[li][0]; if (SITEM.get(sd) === best) { const s = kvol(sd); if (s > mx) mx = s; } }
+  if (kvol(k) / Math.max(mx, 1) > 5 && (share == null || share < 0.6)) { nbCut("big", k); continue; }
+  NB[k] = best; }
+{ const ex = a => a.sort((p, q) => q[1] - p[1]).slice(0, 12).map(x => x[0]).join(" · ");
+  console.log(`네이버 이웃 품목에서 뺀 것 — 식품 아닌 말 ${NBCUT.nf} (예: ${ex(NBCUT_EX.nf)}) · 장소 말 ${NBCUT.place} (예: ${ex(NBCUT_EX.place)}) · ` +
+    `자기 목록에 식품 적음 ${NBCUT.own} (예: ${ex(NBCUT_EX.own)}) · 씨앗보다 큰 말 ${NBCUT.big} (예: ${ex(NBCUT_EX.big)})`); }
 /* 소인가 돼지인가: 불고기는 글자만으로는 못 가른다(고추장불고기 · 간장불고기 · 콩나물불고기는 돼지인 경우가 많다).
    종(소 · 한우 · 돼지 · 한돈 …)이 글자에 없으면, 그 키워드를 목록에 띄운 씨앗들의 품목에서 소고기 · 돼지고기 표를 센다.
    한쪽이 5표 이상 · 70% 이상이면 그쪽으로 본다 (KWHEAD.nbo — 화면이 분류기보다 먼저 본다) */
