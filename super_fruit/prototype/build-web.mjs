@@ -89,9 +89,11 @@ catch (e) { if (e.code !== "ENOENT") throw e; }
 try { for (const line of fs.readFileSync(path.join(NO, "related-combos.ndjson"), "utf8").split("\n")) { if (!line.trim()) continue; let j; try { j = JSON.parse(line); } catch { continue; } if (j && j.rows) LIST.push(["", j.at, j.rows.filter(r => (r[1] || 0) + (r[2] || 0) >= 30)]); } } catch (e) { if (e.code !== "ENOENT") throw e; }   // 네이버는 묻는 말을 "< 10" 으로라도 돌려준다 — 검색 30 아래는 담지 않는다
 const LT = new Map(), VOTE = new Map();   // 키워드 → 가장 새 목록 줄 · 씨앗 품목 표
 const OWN = new Map();   // 씨앗 → 그 씨앗의 가장 새 목록 (이웃 품목을 줄 때 그 키워드 자신의 목록을 본다 · 12/04)
-for (let li = 0; li < LIST.length; li++) { const [sd, at, rows] = LIST[li]; const it = sd ? seedItem(sd) : "";
-  if (sd) { const o = OWN.get(sd); if (!o || String(at) > String(o.at)) OWN.set(sd, { at, rows }); }
-  for (const x of rows) { const k = x[0]; const o = LT.get(k); if (!o || String(at) > String(o.at)) LT.set(k, { x, at, seed: sd });
+const ATR = new Map([...new Set(LIST.map(e => String(e[1])))].sort().map((a, i) => [a, i]));   // 받은 때 → 순번 (글자 비교와 같은 순서 · 12/04 빠르게)
+for (let li = 0; li < LIST.length; li++) { const [sd, at, rows] = LIST[li]; const it = sd ? seedItem(sd) : ""; const r = ATR.get(String(at));
+  if (sd) { const o = OWN.get(sd); if (o === undefined || r > o.r) OWN.set(sd, { at, rows, r }); }
+  for (let q = 0; q < rows.length; q++) { const x = rows[q], k = x[0]; const o = LT.get(k);
+    if (o === undefined) LT.set(k, { x, at, seed: sd, r }); else if (r > o.r) { o.x = x; o.at = at; o.seed = sd; o.r = r; }
     if (it) { let v = VOTE.get(k); if (!v) VOTE.set(k, v = { items: {}, n: 0, li: [] }); v.items[it] = (v.items[it] || 0) + 1; v.n++; v.li.push(li); } } }
 /* 입찰가 · 예상 실적 · 식품 판정 (목록에만 있던 키워드) */
 const XB = Object.assign({}, rdj("related-more-extra.json") || {});
